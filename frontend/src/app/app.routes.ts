@@ -2,6 +2,7 @@ import { Routes, CanActivateFn, Router } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { catchError, map, of } from 'rxjs';
+import { API_BASE_URL } from './api';
 
 const requireAuth: CanActivateFn = () => {
   const token = sessionStorage.getItem('saarthi_access_token');
@@ -10,7 +11,7 @@ const requireAuth: CanActivateFn = () => {
   if (!token) return router.createUrlTree(['/login']);
 
   return inject(HttpClient).get(
-    'http://127.0.0.1:8000/api/auth/me',
+    `${API_BASE_URL}/api/auth/me`,
     { headers: { Authorization: `Bearer ${token}` } }
   ).pipe(
     map(() => true),

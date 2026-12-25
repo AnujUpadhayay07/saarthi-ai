@@ -168,7 +168,7 @@ export class LoginPage {
     this.http.post<{
       access_token: string;
       user: { id: number; name: string; email: string };
-    }>(`${API_BASE_URL}/api/auth/login', {
+    }>(`${API_BASE_URL}/api/auth/login`, {
       email,
       password: this.password
     }).pipe(timeout({ first: 15000 })).subscribe({
@@ -360,7 +360,7 @@ export class SignupPage {
     this.http.post<{
       message: string;
       user: { id: number; name: string; email: string };
-    }>(`${API_BASE_URL}/api/auth/register', {
+    }>(`${API_BASE_URL}/api/auth/register`, {
       name,
       email,
       password: this.password
@@ -527,7 +527,7 @@ export class ForgotPasswordPage {
     this.notice = '';
 
     this.http.post<{message: string}>(
-      `${API_BASE_URL}/api/auth/password-reset/request',
+      `${API_BASE_URL}/api/auth/password-reset/request`,
       {email: this.email.trim().toLowerCase()}
     ).pipe(timeout({first: 20000})).subscribe({
       next: result => {
@@ -552,7 +552,7 @@ export class ForgotPasswordPage {
     this.notice = '';
 
     this.http.post<{reset_token: string}>(
-      `${API_BASE_URL}/api/auth/password-reset/verify',
+      `${API_BASE_URL}/api/auth/password-reset/verify`,
       {email: this.email.trim().toLowerCase(), otp: this.otp}
     ).pipe(timeout({first: 15000})).subscribe({
       next: result => {
@@ -584,7 +584,7 @@ export class ForgotPasswordPage {
     this.notice = '';
 
     this.http.post<{message: string}>(
-      `${API_BASE_URL}/api/auth/password-reset/complete',
+      `${API_BASE_URL}/api/auth/password-reset/complete`,
       {
         email: this.email.trim().toLowerCase(),
         reset_token: this.resetToken,
@@ -739,7 +739,7 @@ export class TutorPage {
     const text = this.question.trim();
     if (text.length < 2 || this.loading) return;
     this.lastQuestion = text; this.answer = ''; this.error = ''; this.loading = true;
-    this.http.post<{answer:string; mode:string}>(`${API_BASE_URL}/api/tutor/chat', {message:text, language:this.language})
+    this.http.post<{answer:string; mode:string}>(`${API_BASE_URL}/api/tutor/chat`, {message:text, language:this.language})
       .subscribe({
         next: result => { this.answer = result.answer; this.mode = result.mode; this.loading = false; this.question = ''; },
         error: () => { this.error = 'Could not reach the learning service. Check that the backend is running and try again.'; this.loading = false; }

@@ -612,11 +612,42 @@ export class ForgotPasswordPage {
 
 @Component({
   standalone: true,
-  imports: [RouterLink],
+  imports: [FormsModule, RouterLink],
+  styles: [`
+    .daily-goal { margin: 28px 0 48px; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+    .goal-top { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; flex-wrap:wrap; }
+    .goal-top h2 { margin:8px 0 5px; font-size:23px; }
+    .goal-top p { margin:0; font-size:13px; }
+    .goal-select { display:grid; gap:5px; color:var(--muted); font-size:11px; font-weight:700; }
+    .goal-select select { min-width:118px; padding:9px 11px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); }
+    .goal-progress { height:9px; margin:22px 0 10px; overflow:hidden; border-radius:20px; background:var(--surface-soft); }
+    .goal-progress span { display:block; height:100%; border-radius:inherit; background:var(--brand); transition:width .2s ease; }
+    .goal-meta { display:flex; justify-content:space-between; gap:12px; color:var(--muted); font-size:12px; }
+    .goal-actions { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-top:19px; }
+    .goal-actions small { color:var(--muted); font-size:11px; }
+    .goal-actions button { min-height:39px; padding:0 14px; border:1px solid var(--brand); border-radius:8px; background:var(--brand); color:#fff; font-weight:700; cursor:pointer; }
+    .goal-actions button:disabled { opacity:.5; cursor:default; }
+    @media(max-width:600px) { .daily-goal { padding:18px; } .goal-meta { font-size:11px; } }
+  `],
   template: `
   <section class="app-page">
     <div class="page-heading"><span class="eyebrow">YOUR LEARNING SPACE</span><h1>Good to see you.</h1><p>What would you like to understand today?</p></div>
     <a routerLink="/tutor" class="dashboard-prompt"><span class="prompt-symbol">&#9998;</span><span><strong>Ask Saarthi AI</strong><small>Start with a question, a concept or a topic.</small></span><span class="prompt-arrow">&#8594;</span></a>
+    <section class="daily-goal" aria-labelledby="daily-goal-title">
+      <div class="goal-top">
+        <div><span class="eyebrow">BUILD A LEARNING HABIT</span><h2 id="daily-goal-title">Your daily learning goal</h2><p>A small, consistent session adds up over time.</p></div>
+        <label class="goal-select">Daily target
+          <select [ngModel]="goalMinutes" (ngModelChange)="setGoal($event)" aria-label="Daily learning target">
+            <option [ngValue]="15">15 minutes</option><option [ngValue]="30">30 minutes</option><option [ngValue]="45">45 minutes</option><option [ngValue]="60">60 minutes</option>
+          </select>
+        </label>
+      </div>
+      <div class="goal-progress" role="progressbar" [attr.aria-valuenow]="completedMinutes" [attr.aria-valuemin]="0" [attr.aria-valuemax]="goalMinutes" [attr.aria-label]="completedMinutes + ' of ' + goalMinutes + ' learning minutes completed'">
+        <span [style.width.%]="progressPercent"></span>
+      </div>
+      <div class="goal-meta"><strong>{{completedMinutes}} / {{goalMinutes}} min completed</strong><span>{{remainingMinutes === 0 ? 'Daily goal reached' : remainingMinutes + ' min to go'}}</span></div>
+      <div class="goal-actions"><small>Progress is saved on this device. Log a session after you finish learning.</small><button type="button" (click)="logSession()" [disabled]="remainingMinutes === 0">+ Log 15-minute session</button></div>
+    </section>
     <div class="section-heading dashboard-heading"><span class="eyebrow">EXPLORE</span><h2>Pick a place to begin.</h2></div>
     <div class="topic-grid">
       <a routerLink="/tutor" class="topic-card"><span>01</span><h3>Science</h3><p>Explore how the world works.</p></a>
@@ -624,11 +655,54 @@ export class ForgotPasswordPage {
       <a routerLink="/tutor" class="topic-card"><span>03</span><h3>General knowledge</h3><p>Build a wider view of the world.</p></a>
       <a routerLink="/tutor" class="topic-card"><span>04</span><h3>Mathematics</h3><p>Work through problems step by step.</p></a>
     </div>
-    <p class="demo-note">Your personal learning history and progress will appear here once accounts and progress tracking are connected.</p>
   </section>
   `
 })
-export class DashboardPage {}
+export class DashboardPage {
+  goalMinutes = 30;
+  completedMinutes = 0;
+  private readonly storageKey = 'seekho-daily-learning';
+
+  constructor() {
+    const today = new Date().toLocaleDateString('en-CA');
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.storageKey) || 'null');
+      if (saved?.date === today) {
+        this.goalMinutes = [15, 30, 45, 60].includes(saved.goal) ? saved.goal : 30;
+        this.completedMinutes = Math.max(0, Math.min(this.goalMinutes, Number(saved.completed) || 0));
+      } else {
+        this.saveProgress(today);
+      }
+    } catch {
+      this.saveProgress(today);
+    }
+  }
+
+  get progressPercent(): number {
+    return Math.min(100, Math.round((this.completedMinutes / this.goalMinutes) * 100));
+  }
+
+  get remainingMinutes(): number {
+    return Math.max(0, this.goalMinutes - this.completedMinutes);
+  }
+
+  setGoal(value: number): void {
+    this.goalMinutes = Number(value);
+    this.completedMinutes = Math.min(this.completedMinutes, this.goalMinutes);
+    this.saveProgress();
+  }
+
+  logSession(): void {
+    this.completedMinutes = Math.min(this.goalMinutes, this.completedMinutes + 15);
+    this.saveProgress();
+  }
+
+  private saveProgress(date = new Date().toLocaleDateString('en-CA')): void {
+    localStorage.setItem(this.storageKey, JSON.stringify({
+      date, goal: this.goalMinutes, completed: this.completedMinutes
+    }));
+  }
+}
 
 @Component({
   standalone: true,

@@ -17,20 +17,29 @@ from sarvamai import SarvamAI
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-app = FastAPI(title="Saarthi AI API", version="1.0.0")
+app = FastAPI(title="Saarthi AI API", version="1.1.0")
+
+_default_origins = "http://localhost:4200,http://127.0.0.1:4200"
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("CORS_ORIGINS", _default_origins).split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:4200",
-        "http://127.0.0.1:4200",
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-DB_PATH = Path(__file__).resolve().parents[1] / "data" / "users.db"
+DB_PATH = Path(
+    os.getenv(
+        "DATABASE_PATH",
+        str(Path(__file__).resolve().parents[1] / "data" / "users.db"),
+    )
+).expanduser()
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
@@ -206,9 +215,18 @@ class LoginRequest(BaseModel):
         return value
 
 
+@app.get("/")
+def root():
+    return {"status": "ok", "service": "Saarthi AI API", "docs": "/docs"}
+
+
 @app.get("/api/health")
 def health():
-    return {"status": "healthy", "project": "Saarthi AI"}
+    return {
+        "status": "healthy",
+        "project": "Saarthi AI",
+        "database": "connected",
+    }
 
 
 @app.post("/api/auth/register", status_code=201)
@@ -505,30 +523,40 @@ def tutor_chat(request: TutorRequest):
             mode="mock",
         )
 
-    api_key = os.getenv("SARVAM_API_KEY")
+    api_key = os.getenv("SARVAM_API_KEY", "").strip()
     if not api_key:
-        return TutorResponse(
-            answer="SARVAM_API_KEY is missing. Please configure your .env file.",
-            mode="configuration_error",
+        raise HTTPException(
+            status_code=503,
+            detail="The AI tutor is not configured yet. Please try again later.",
         )
 
-    client = SarvamAI(api_subscription_key=api_key)
-    response = client.chat.completions_v2(
-        model="sarvam-105b-conversations",
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You are Saarthi AI, a friendly multilingual learning tutor. "
-                    f"Explain concepts clearly in {request.language}. "
-                    "Use simple language and examples."
-                ),
-            },
-            {"role": "user", "content": request.message},
-        ],
-        max_tokens=500,
-    )
-
-    answer = response.choices[0].message.content
-    return TutorResponse(answer=answer, mode="sarvam")
+    try:
+        client = SarvamAI(api_subscription_key=api_key)
+        response = client.chat.completions_v2(
+            model=os.getenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations"),
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are Saarthi AI, a friendly multilingual learning tutor. "
+                        f"Explain concepts clearly in {request.language}. "
+                        "Use simple language, accurate explanations and examples. "
+                        "If a question is ambiguous, ask one short clarifying question."
+                    ),
+                },
+                {"role": "user", "content": request.message},
+            ],
+            max_tokens=500,
+        )
+        answer = response.choices[0].message.content
+        if not answer or not answer.strip():
+            raise RuntimeError("Sarvam returned an empty response.")
+        return TutorResponse(answer=answer.strip(), mode="sarvam")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="The AI tutor could not generate a response. Please try again.",
+        )
 

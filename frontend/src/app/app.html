@@ -1,0 +1,72 @@
+﻿@if (isLoading()) {
+  <div class="global-loader" role="status" aria-live="polite" aria-label="Loading Saarthi AI">
+    <div class="loader-content">
+      <div class="loader-brand">
+        <span class="loader-mark">S</span>
+        <span>Saarthi<span class="loader-ai"> AI</span></span>
+      </div>
+      <span class="loader-spinner"></span>
+      <p>Preparing your learning space</p>
+    </div>
+  </div>
+}
+<header class="site-header" [class.auth-header]="isAuth">
+  <div class="header-inner">
+    @if (!isAuth) {
+    <a routerLink="/" class="brand" aria-label="Saarthi AI home">
+      <span class="brand-mark"><span class="brand-letter">S</span></span>
+      <span>Saarthi<span class="brand-ai"> AI</span></span>
+    </a>
+    }
+
+    @if (isLanding) {
+      <nav class="main-nav">
+        <a href="#features">Features</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#languages">Languages</a>
+      </nav>
+    } @else if (!isAuth) {
+      <nav class="main-nav">
+        <a routerLink="/learn" routerLinkActive="active">Dashboard</a>
+        <a routerLink="/tutor" routerLinkActive="active">AI Tutor</a>
+      </nav>
+    }
+
+    <div class="header-actions">
+      @if (isLanding) {
+        <a routerLink="/login" class="login-link">Log in</a>
+        <a routerLink="/signup" class="button button-small">Get started</a>
+      }
+      <button class="theme-toggle" type="button" (click)="toggleTheme()"
+        [attr.aria-label]="theme() === 'light' ? 'Switch to dark mode' : 'Switch to light mode'">
+        @if (theme() === 'light') {
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        } @else {
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        }
+      </button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <router-outlet />
+</main>
+
+@if (isLanding) {
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <a routerLink="/" class="brand footer-brand">
+        <span class="brand-mark"><span class="brand-letter">S</span></span>
+        <span>Saarthi<span class="brand-ai"> AI</span></span>
+      </a>
+      <div class="footer-links">
+        <a routerLink="/privacy-policy">Privacy Policy</a>
+        <a routerLink="/terms">Terms &amp; Legal</a>
+      </div>
+      <p class="copyright">&#169; 2026 Saarthi AI. All rights reserved.</p>
+    </div>
+  </footer>
+}
+
+

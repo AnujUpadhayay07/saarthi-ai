@@ -1,0 +1,23 @@
+﻿.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+backend/data/*.db
+
+# Local backups and test files
+**/*-backup*
+**/*.bak
+**/*.backup
+sarvam_test.py
+
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+__pycache__/
+node_modules/
+dist/
+

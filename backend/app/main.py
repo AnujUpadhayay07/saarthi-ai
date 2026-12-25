@@ -1,0 +1,534 @@
+import os
+import re
+import sqlite3
+import secrets
+import hashlib
+import hmac
+import time
+import smtplib
+from email.message import EmailMessage
+from pathlib import Path
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator
+from sarvamai import SarvamAI
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+
+app = FastAPI(title="Saarthi AI API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:4200",
+        "http://127.0.0.1:4200",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DB_PATH = Path(__file__).resolve().parents[1] / "data" / "users.db"
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+
+def get_connection():
+    connection = sqlite3.connect(DB_PATH, timeout=10)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def initialize_database():
+    with get_connection() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS password_reset_otps (
+                email TEXT PRIMARY KEY COLLATE NOCASE,
+                otp_salt TEXT NOT NULL,
+                otp_hash TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_sent_at INTEGER NOT NULL,
+                reset_token_hash TEXT,
+                reset_token_expires_at INTEGER
+            )
+        """)
+
+
+initialize_database()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    iterations = 600000
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, iterations
+    )
+    return f"pbkdf2_sha256${iterations}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        scheme, iterations, salt_hex, digest_hex = stored_hash.split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        calculated = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode("utf-8"),
+            bytes.fromhex(salt_hex),
+            int(iterations),
+        )
+        return hmac.compare_digest(calculated.hex(), digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=8, max_length=15)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Please enter your full name.")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value):
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Please enter a valid email address.")
+        return value
+
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value):
+        if len(value) < 8 or len(value) > 15:
+            raise ValueError("Password must be between 8 and 15 characters.")
+        if not re.search(r"[A-Z]", value):
+            raise ValueError("Password must contain an uppercase letter.")
+        if not re.search(r"[a-z]", value):
+            raise ValueError("Password must contain a lowercase letter.")
+        if not re.search(r"[0-9]", value):
+            raise ValueError("Password must contain a number.")
+        if not re.search(r"[^A-Za-z0-9]", value):
+            raise ValueError("Password must contain a special character.")
+        return value
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, value):
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Please enter a valid email address.")
+        return value
+
+
+class VerifyOtpRequest(PasswordResetRequest):
+    otp: str = Field(min_length=6, max_length=6)
+
+    @field_validator("otp")
+    @classmethod
+    def clean_otp(cls, value):
+        if not value.isdigit():
+            raise ValueError("OTP must contain six digits.")
+        return value
+
+
+class CompletePasswordResetRequest(PasswordResetRequest):
+    reset_token: str = Field(min_length=20, max_length=200)
+    new_password: str = Field(min_length=8, max_length=15)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value):
+        if not re.search(r"[A-Z]", value):
+            raise ValueError("Password must contain an uppercase letter.")
+        if not re.search(r"[a-z]", value):
+            raise ValueError("Password must contain a lowercase letter.")
+        if not re.search(r"[0-9]", value):
+            raise ValueError("Password must contain a number.")
+        if not re.search(r"[^A-Za-z0-9]", value):
+            raise ValueError("Password must contain a special character.")
+        return value
+
+
+
+class TutorRequest(BaseModel):
+    message: str = Field(min_length=2, max_length=2000)
+    language: str = "English"
+
+
+class TutorResponse(BaseModel):
+    answer: str
+    mode: str
+
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=8, max_length=15)
+
+    @field_validator("email")
+    @classmethod
+    def validate_login_email(cls, value):
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Please enter a valid email address.")
+        return value
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "healthy", "project": "Saarthi AI"}
+
+
+@app.post("/api/auth/register", status_code=201)
+def register(request: RegisterRequest):
+    password_hash = hash_password(request.password)
+
+    try:
+        with get_connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO users (name, email, password_hash)
+                VALUES (?, ?, ?)
+                """,
+                (request.name, request.email, password_hash),
+            )
+            user_id = cursor.lastrowid
+
+        return {
+            "message": "Your account has been created successfully.",
+            "user": {
+                "id": user_id,
+                "name": request.name,
+                "email": request.email,
+            },
+        }
+
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email already exists.",
+        )
+
+
+
+
+@app.post("/api/auth/login")
+def login(request: LoginRequest):
+    with get_connection() as connection:
+        user = connection.execute(
+            "SELECT id, name, email, password_hash FROM users WHERE email = ?",
+            (request.email,),
+        ).fetchone()
+
+        if not user or not verify_password(request.password, user["password_hash"]):
+            raise HTTPException(status_code=401, detail="Incorrect email or password.")
+
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = int(time.time())
+        expires_at = now + 7 * 24 * 60 * 60
+
+        connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        connection.execute(
+            "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+            (user["id"], token_hash, expires_at),
+        )
+
+    return {
+        "message": "Login successful.",
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": 7 * 24 * 60 * 60,
+        "user": {
+            "id": user["id"],
+            "name": user["name"],
+            "email": user["email"],
+        },
+    }
+
+
+@app.get("/api/auth/me")
+def current_user(authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+
+    token = authorization[7:].strip()
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with get_connection() as connection:
+        user = connection.execute(
+            """
+            SELECT users.id, users.name, users.email
+            FROM sessions
+            JOIN users ON users.id = sessions.user_id
+            WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+            """,
+            (token_hash, int(time.time())),
+        ).fetchone()
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
+
+    return {"user": dict(user)}
+
+
+@app.post("/api/auth/logout")
+def logout(authorization: str | None = Header(default=None)):
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[7:].strip()
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with get_connection() as connection:
+            connection.execute(
+                "DELETE FROM sessions WHERE token_hash = ?", (token_hash,)
+            )
+    return {"message": "Logged out successfully."}
+
+
+
+
+def send_password_reset_email(recipient: str, otp: str):
+    smtp_email = os.getenv("SMTP_EMAIL", "").strip()
+    smtp_password = os.getenv("SMTP_APP_PASSWORD", "").replace(" ", "")
+
+    if not smtp_email or not smtp_password:
+        raise RuntimeError("Gmail SMTP is not configured.")
+
+    message = EmailMessage()
+    message["Subject"] = "Your Saarthi AI password reset code"
+    message["From"] = f"Saarthi AI <{smtp_email}>"
+    message["To"] = recipient
+    message.set_content(
+        f"""Hello,
+
+Your Saarthi AI password reset code is: {otp}
+
+This code expires in 10 minutes.
+You can request another code after 60 seconds.
+
+If you did not request this, you can ignore this email.
+
+Saarthi AI Support
+"""
+    )
+
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+        server.login(smtp_email, smtp_password)
+        server.send_message(message)
+
+
+@app.post("/api/auth/password-reset/request")
+def request_password_reset(request: PasswordResetRequest):
+    now = int(time.time())
+
+    with get_connection() as connection:
+        user = connection.execute(
+            "SELECT id FROM users WHERE email = ?",
+            (request.email,),
+        ).fetchone()
+
+        if not user:
+            return {"message": "If this email is registered, a reset code will be sent."}
+
+        existing = connection.execute(
+            "SELECT last_sent_at FROM password_reset_otps WHERE email = ?",
+            (request.email,),
+        ).fetchone()
+
+        if existing and now - existing["last_sent_at"] < 60:
+            raise HTTPException(
+                status_code=429,
+                detail="Please wait 60 seconds before requesting another code.",
+            )
+
+    otp = f"{secrets.randbelow(1000000):06d}"
+    salt = secrets.token_bytes(16)
+    otp_hash = hashlib.sha256(salt + otp.encode("ascii")).hexdigest()
+
+    try:
+        send_password_reset_email(request.email, otp)
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Email delivery failed. Check Gmail SMTP configuration and try again.",
+        )
+
+    with get_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO password_reset_otps
+                (email, otp_salt, otp_hash, expires_at, attempts,
+                 last_sent_at, reset_token_hash, reset_token_expires_at)
+            VALUES (?, ?, ?, ?, 0, ?, NULL, NULL)
+            ON CONFLICT(email) DO UPDATE SET
+                otp_salt = excluded.otp_salt,
+                otp_hash = excluded.otp_hash,
+                expires_at = excluded.expires_at,
+                attempts = 0,
+                last_sent_at = excluded.last_sent_at,
+                reset_token_hash = NULL,
+                reset_token_expires_at = NULL
+            """,
+            (request.email, salt.hex(), otp_hash, now + 600, now),
+        )
+
+    return {"message": "If this email is registered, a reset code will be sent."}
+
+
+@app.post("/api/auth/password-reset/verify")
+def verify_password_reset_otp(request: VerifyOtpRequest):
+    now = int(time.time())
+
+    with get_connection() as connection:
+        record = connection.execute(
+            "SELECT * FROM password_reset_otps WHERE email = ?",
+            (request.email,),
+        ).fetchone()
+
+        if not record or record["expires_at"] <= now:
+            raise HTTPException(status_code=400, detail="Invalid or expired OTP. Request a new code.")
+
+        if record["attempts"] >= 5:
+            raise HTTPException(status_code=429, detail="Too many incorrect attempts. Request a new code.")
+
+        salt = bytes.fromhex(record["otp_salt"])
+        supplied_hash = hashlib.sha256(salt + request.otp.encode("ascii")).hexdigest()
+
+        if not hmac.compare_digest(supplied_hash, record["otp_hash"]):
+            connection.execute(
+                "UPDATE password_reset_otps SET attempts = attempts + 1 WHERE email = ?",
+                (request.email,),
+            )
+            raise HTTPException(status_code=400, detail="Incorrect OTP.")
+
+        reset_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(reset_token.encode("utf-8")).hexdigest()
+
+        connection.execute(
+            """
+            UPDATE password_reset_otps
+            SET reset_token_hash = ?, reset_token_expires_at = ?
+            WHERE email = ?
+            """,
+            (token_hash, now + 600, request.email),
+        )
+
+    return {"message": "Email verified.", "reset_token": reset_token}
+
+
+@app.post("/api/auth/password-reset/complete")
+def complete_password_reset(request: CompletePasswordResetRequest):
+    now = int(time.time())
+    token_hash = hashlib.sha256(request.reset_token.encode("utf-8")).hexdigest()
+    new_hash = hash_password(request.new_password)
+
+    with get_connection() as connection:
+        record = connection.execute(
+            """
+            SELECT reset_token_hash, reset_token_expires_at
+            FROM password_reset_otps WHERE email = ?
+            """,
+            (request.email,),
+        ).fetchone()
+
+        if (
+            not record
+            or not record["reset_token_hash"]
+            or not record["reset_token_expires_at"]
+            or record["reset_token_expires_at"] <= now
+            or not hmac.compare_digest(token_hash, record["reset_token_hash"])
+        ):
+            raise HTTPException(status_code=400, detail="Reset session expired. Verify your OTP again.")
+
+        cursor = connection.execute(
+            "UPDATE users SET password_hash = ? WHERE email = ?",
+            (new_hash, request.email),
+        )
+
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=404, detail="Account not found.")
+
+        connection.execute(
+            "DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)",
+            (request.email,),
+        )
+        connection.execute(
+            "DELETE FROM password_reset_otps WHERE email = ?",
+            (request.email,),
+        )
+
+    return {"message": "Password reset successfully. Please log in with your new password."}
+
+
+@app.post("/api/tutor/chat", response_model=TutorResponse)
+def tutor_chat(request: TutorRequest):
+    if os.getenv("MOCK_AI", "true").lower() == "true":
+        return TutorResponse(
+            answer=(
+                f"This is a development response for: {request.message}. "
+                "The live Sarvam AI tutor will explain this topic here."
+            ),
+            mode="mock",
+        )
+
+    api_key = os.getenv("SARVAM_API_KEY")
+    if not api_key:
+        return TutorResponse(
+            answer="SARVAM_API_KEY is missing. Please configure your .env file.",
+            mode="configuration_error",
+        )
+
+    client = SarvamAI(api_subscription_key=api_key)
+    response = client.chat.completions_v2(
+        model="sarvam-105b-conversations",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are Saarthi AI, a friendly multilingual learning tutor. "
+                    f"Explain concepts clearly in {request.language}. "
+                    "Use simple language and examples."
+                ),
+            },
+            {"role": "user", "content": request.message},
+        ],
+        max_tokens=500,
+    )
+
+    answer = response.choices[0].message.content
+    return TutorResponse(answer=answer, mode="sarvam")
+

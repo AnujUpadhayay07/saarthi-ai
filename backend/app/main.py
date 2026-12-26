@@ -11,6 +11,7 @@ import json
 import time
 import smtplib
 import io
+import textwrap
 from contextlib import contextmanager
 from email.message import EmailMessage
 from urllib.request import Request as URLRequest, urlopen
@@ -1325,18 +1326,12 @@ def translate_tutor_answer(
     if not target_language_code:
         raise HTTPException(status_code=422, detail="Unsupported translation language.")
 
-    words = request.text.strip().split()
-    chunks = []
-    current = ""
-    for word in words:
-        candidate = f"{current} {word}".strip()
-        if len(candidate) > 1000 and current:
-            chunks.append(current)
-            current = word
-        else:
-            current = candidate
-    if current:
-        chunks.append(current)
+    chunks = textwrap.wrap(
+        request.text.strip(),
+        width=1000,
+        break_long_words=True,
+        break_on_hyphens=False,
+    )
 
     translated_chunks = []
     detected_source = None

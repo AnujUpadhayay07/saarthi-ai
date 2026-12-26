@@ -198,3 +198,43 @@ def test_insert_snapshot_preserves_quiz_records_and_sequences():
     assert any("INSERT INTO quiz_attempts" in query for query in sql)
     assert any("quizzes" in query for query in sequences)
     assert any("quiz_attempts" in query for query in sequences)
+
+
+
+def test_migration_dry_run_does_not_create_schema_or_write_data(monkeypatch, capsys):
+    from scripts import migrate_sqlite_to_postgres as migration
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query):
+            normalized = query.strip().upper()
+            assert not normalized.startswith("CREATE ")
+            assert not normalized.startswith("INSERT ")
+            assert "SETVAL" not in normalized
+            if "INFORMATION_SCHEMA.TABLES" in normalized:
+                class Result:
+                    def fetchall(self):
+                        return []
+                return Result()
+            raise AssertionError(f"Unexpected SQL during dry run: {query}")
+
+    class FakePsycopg:
+        @staticmethod
+        def connect(*args, **kwargs):
+            return FakeConnection()
+
+    monkeypatch.setattr(migration, "read_sqlite_snapshot", lambda source: {
+        table: [] for table in migration.TABLES
+    })
+    monkeypatch.setattr(migration, "psycopg", FakePsycopg)
+
+    migration.migrate(Path("source.db"), "postgresql://unused", apply=False)
+
+    output = capsys.readouterr().out
+    assert "DRY RUN ONLY: no schema or data changes were made." in output
+    assert "schema will be created only when --apply is used" in output

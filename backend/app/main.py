@@ -1591,7 +1591,17 @@ async def transcribe_tutor_voice(
 
     _consume_ai_request(user["id"])
     audio_file = io.BytesIO(audio_bytes)
-    audio_file.name = "saarthi-voice-input.webm" if content_type == "audio/webm" else f"saarthi-voice-input.{content_type.split('/')[-1]}"
+    audio_extensions = {
+        "audio/webm": "webm",
+        "audio/wav": "wav",
+        "audio/x-wav": "wav",
+        "audio/mpeg": "mp3",
+        "audio/mp4": "mp4",
+        "audio/ogg": "ogg",
+        "audio/aac": "aac",
+        "audio/flac": "flac",
+    }
+    audio_file.name = f"saarthi-voice-input.{audio_extensions[content_type]}"
     kwargs = {
         "file": audio_file,
         "model": "saaras:v4",

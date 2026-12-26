@@ -84,15 +84,15 @@ interface RecentQuiz {
                     [class.selected]="answers[i] === j"
                     [class.correct]="submitted && results[i]?.correct_index === j"
                     [class.wrong]="submitted && answers[i] === j && !results[i]?.correct"
-                    [disabled]="submitted || submitting"
+                    [disabled]="submitted || submitting || generating"
                     (click)="select(i,j)">{{ option }}</button>
                 }
               </div>
               @if (submitted) { <div class="explanation"><strong>{{ results[i].correct ? 'Correct' : 'Not quite' }}.</strong> {{ results[i].explanation }}</div> }
             </article>
           }
-          @if (!submitted) { <button class="primary submit" type="button" [disabled]="submitting || !allAnswered" (click)="submit()">{{ submitting ? 'Checking answers...' : 'Submit answers' }}</button> }
-          @if (submitted) { <button class="primary submit" type="button" (click)="reset()">Create another quiz</button> }
+          @if (!submitted) { <button class="primary submit" type="button" [disabled]="submitting || generating || !allAnswered" (click)="submit()">{{ submitting ? 'Checking answers...' : 'Submit answers' }}</button> }
+          @if (submitted) { <button class="primary submit" type="button" [disabled]="generating" (click)="reset()">Create another quiz</button> }
         </section>
       }
 
@@ -131,9 +131,6 @@ export class QuizPage implements OnInit {
     if (this.generating || this.topic.trim().length < 2) return;
     this.generating = true;
     this.error = '';
-    this.questions = [];
-    this.results = [];
-    this.submitted = false;
     this.http.post<{quiz:{id:number;topic:string};questions:QuizQuestion[];mode:string}>(
       `${API_BASE_URL}/api/quizzes/generate`,
       { topic: this.topic.trim(), language: this.language, difficulty: this.difficulty },
@@ -144,6 +141,8 @@ export class QuizPage implements OnInit {
         this.quizTopic = response.quiz.topic;
         this.questions = response.questions;
         this.quizMode = response.mode;
+        this.results = [];
+        this.submitted = false;
         this.answers = this.questions.map(() => null);
         this.generating = false;
       },
@@ -161,7 +160,7 @@ export class QuizPage implements OnInit {
   }
 
   submit(): void {
-    if (this.submitting || this.submitted || this.quizId === null || this.answers.some(a => a === null)) return;
+    if (this.generating || this.submitting || this.submitted || this.quizId === null || this.answers.some(a => a === null)) return;
     this.submitting = true;
     this.error = '';
     this.http.post<{attempt:unknown;results:QuizResult[]}>(

@@ -73,7 +73,7 @@ interface ChatMessage {
           </div>
         </form>
       </section>
-      <p class="below-note">Your recent questions are saved to your Saarthi AI account. Voice input and spoken answers will follow with Saaras and Bulbul.</p>
+      <p class="below-note">Your conversations are saved to your Saarthi AI account. Review voice transcripts before sending, or listen to explanations with Bulbul.</p>
     </section>
   `
 })
@@ -105,10 +105,13 @@ export class TutorPage implements OnInit, OnDestroy {
       headers: { Authorization: `Bearer ${this.token}` }
     }).subscribe({
       next: result => {
-        this.messages = (result.items ?? []).slice().reverse().flatMap(item => [
+        const historyMessages: ChatMessage[] = (result.items ?? []).slice().reverse().flatMap(item => [
           { role: 'user' as const, content: item.question },
           { role: 'assistant' as const, content: item.answer, mode: item.mode, language: item.language }
         ]);
+        this.messages = this.messages.length
+          ? [...historyMessages, ...this.messages]
+          : historyMessages;
       },
       error: () => { this.error = 'Your saved conversation could not be loaded. You can still start a new question.'; }
     });
@@ -118,7 +121,8 @@ export class TutorPage implements OnInit, OnDestroy {
     const text = this.question.trim();
     if (text.length < 2 || this.loading) return;
     const answerLanguage = this.language;
-    this.messages = [...this.messages, { role: 'user', content: text }];
+    const userMessage: ChatMessage = { role: 'user', content: text };
+    this.messages = [...this.messages, userMessage];
     this.question = '';
     this.error = '';
     this.loading = true;
@@ -131,7 +135,7 @@ export class TutorPage implements OnInit, OnDestroy {
       },
       error: error => {
         this.error = error?.error?.detail || 'Could not reach the learning service. Please try again.';
-        this.messages = this.messages.filter((item, index) => !(item.role === 'user' && index === this.messages.length - 1));
+        this.messages = this.messages.filter(item => item !== userMessage);
         this.loading = false;
       }
     });

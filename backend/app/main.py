@@ -523,6 +523,11 @@ def _github_config():
             status_code=503,
             detail="GitHub sign-in is not configured yet.",
         )
+    if redirect_uri.startswith("https://") and not os.getenv("DATABASE_URL", "").strip():
+        raise HTTPException(
+            status_code=503,
+            detail="Configure persistent PostgreSQL before enabling production GitHub sign-in.",
+        )
     callback_parts = urlsplit(redirect_uri)
     frontend_parts = urlsplit(frontend_url)
     local_hosts = {"localhost", "127.0.0.1"}

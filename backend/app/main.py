@@ -11,11 +11,11 @@ import time
 import smtplib
 from contextlib import contextmanager
 from email.message import EmailMessage
-from urllib.request import Request, urlopen
+from urllib.request import Request as URLRequest, urlopen
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Header, Request as APIRequest
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 from sarvamai import SarvamAI
@@ -368,9 +368,11 @@ def register(request: RegisterRequest):
 
 
 @app.post("/api/auth/login")
-def login(request: LoginRequest):
+def login(request: LoginRequest, http_request: APIRequest):
     now = int(time.time())
-    rate_key = hashlib.sha256(request.email.encode("utf-8")).hexdigest()
+    client_host = http_request.client.host if http_request.client else "unknown"
+    rate_material = f"{request.email}|{client_host}".encode("utf-8")
+    rate_key = hashlib.sha256(rate_material).hexdigest()
     invalid_credentials = False
 
     with get_connection() as connection:
@@ -516,7 +518,7 @@ Saarthi AI Support
             "subject": subject,
             "textContent": body,
         }
-        request = Request(
+        request = URLRequest(
             "https://api.brevo.com/v3/smtp/email",
             data=json.dumps(payload).encode("utf-8"),
             headers={

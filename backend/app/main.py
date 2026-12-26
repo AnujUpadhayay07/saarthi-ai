@@ -1,6 +1,8 @@
 import os
 import re
 import sqlite3
+import psycopg
+from psycopg.rows import dict_row
 import secrets
 import hashlib
 import hmac
@@ -46,9 +48,36 @@ DB_PATH = Path(
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
+class PostgresConnectionAdapter:
+    """Keep the existing qmark SQL compatible with psycopg 3."""
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def execute(self, query, parameters=()):
+        return self._connection.execute(query.replace("?", "%s"), parameters)
+
+    def commit(self):
+        self._connection.commit()
+
+
 @contextmanager
 def get_connection():
-    """Yield a SQLite connection and always close it after the transaction."""
+    """Yield a database connection and always close it after the transaction."""
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if database_url:
+        connection = psycopg.connect(
+            database_url,
+            row_factory=dict_row,
+            connect_timeout=10,
+        )
+        try:
+            with connection:
+                yield PostgresConnectionAdapter(connection)
+        finally:
+            connection.close()
+        return
+
     connection = sqlite3.connect(DB_PATH, timeout=10)
     connection.row_factory = sqlite3.Row
     try:
@@ -59,8 +88,43 @@ def get_connection():
 
 
 def initialize_database():
-    with get_connection() as connection:
-        connection.execute("""
+    use_postgres = bool(os.getenv("DATABASE_URL", "").strip())
+    if use_postgres:
+        statements = (
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id BIGSERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id),
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at BIGINT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS password_reset_otps (
+                email TEXT PRIMARY KEY,
+                otp_salt TEXT NOT NULL,
+                otp_hash TEXT NOT NULL,
+                expires_at BIGINT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_sent_at BIGINT NOT NULL,
+                reset_token_hash TEXT,
+                reset_token_expires_at BIGINT
+            )
+            """,
+        )
+    else:
+        statements = (
+            """
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -68,8 +132,8 @@ def initialize_database():
                 password_hash TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
-        """)
-        connection.execute("""
+            """,
+            """
             CREATE TABLE IF NOT EXISTS sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -78,8 +142,8 @@ def initialize_database():
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(user_id) REFERENCES users(id)
             )
-        """)
-        connection.execute("""
+            """,
+            """
             CREATE TABLE IF NOT EXISTS password_reset_otps (
                 email TEXT PRIMARY KEY COLLATE NOCASE,
                 otp_salt TEXT NOT NULL,
@@ -90,7 +154,12 @@ def initialize_database():
                 reset_token_hash TEXT,
                 reset_token_expires_at INTEGER
             )
-        """)
+            """,
+        )
+
+    with get_connection() as connection:
+        for statement in statements:
+            connection.execute(statement)
 
 
 initialize_database()
@@ -261,10 +330,11 @@ def register(request: RegisterRequest):
                 """
                 INSERT INTO users (name, email, password_hash)
                 VALUES (?, ?, ?)
+                RETURNING id
                 """,
                 (request.name, request.email, password_hash),
             )
-            user_id = cursor.lastrowid
+            user_id = cursor.fetchone()["id"]
 
         return {
             "message": "Your account has been created successfully.",
@@ -275,7 +345,7 @@ def register(request: RegisterRequest):
             },
         }
 
-    except sqlite3.IntegrityError:
+    except (sqlite3.IntegrityError, psycopg.IntegrityError):
         raise HTTPException(
             status_code=409,
             detail="An account with this email already exists.",

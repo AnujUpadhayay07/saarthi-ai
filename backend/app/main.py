@@ -1229,6 +1229,15 @@ LANGUAGE_CODES = {
     "Marathi": "mr-IN",
 }
 
+TTS_SPEAKERS = {
+    "English": "ratan",
+    "Hindi": "shubh",
+    "Bengali": "rehan",
+    "Tamil": "ratan",
+    "Telugu": "shubh",
+    "Marathi": "ratan",
+}
+
 
 @app.post("/api/tutor/voice/transcribe")
 async def transcribe_tutor_voice(
@@ -1390,7 +1399,7 @@ def speak_tutor_answer(
             text=request.text.strip(),
             language_code=language_code,
             model=os.getenv("SARVAM_TTS_MODEL", "bulbul:v3"),
-            speaker=os.getenv("SARVAM_TTS_SPEAKER", "shubh"),
+            speaker=os.getenv("SARVAM_TTS_SPEAKER", "").strip() or TTS_SPEAKERS[request.language.strip()],
             output_audio_codec="mp3",
         )
         audios = getattr(response, "audios", None) or []

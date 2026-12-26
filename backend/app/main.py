@@ -57,9 +57,6 @@ class PostgresConnectionAdapter:
     def execute(self, query, parameters=()):
         return self._connection.execute(query.replace("?", "%s"), parameters)
 
-    def commit(self):
-        self._connection.commit()
-
 
 @contextmanager
 def get_connection():
@@ -578,23 +575,25 @@ def verify_password_reset_otp(request: VerifyOtpRequest):
                 "UPDATE password_reset_otps SET attempts = attempts + 1 WHERE email = ?",
                 (request.email,),
             )
-            # The request raises HTTPException inside the transaction context.
-            # Commit the security counter explicitly so that rollback does not
-            # reset the failed-attempt count.
-            connection.commit()
-            raise HTTPException(status_code=400, detail="Incorrect OTP.")
+            incorrect_otp = True
+        else:
+            incorrect_otp = False
+            reset_token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(reset_token.encode("utf-8")).hexdigest()
 
-        reset_token = secrets.token_urlsafe(32)
-        token_hash = hashlib.sha256(reset_token.encode("utf-8")).hexdigest()
+            connection.execute(
+                """
+                UPDATE password_reset_otps
+                SET reset_token_hash = ?, reset_token_expires_at = ?
+                WHERE email = ?
+                """,
+                (token_hash, now + 600, request.email),
+            )
 
-        connection.execute(
-            """
-            UPDATE password_reset_otps
-            SET reset_token_hash = ?, reset_token_expires_at = ?
-            WHERE email = ?
-            """,
-            (token_hash, now + 600, request.email),
-        )
+    # Let the transaction context commit the failed-attempt counter before
+    # returning the HTTP error. Raising inside the context would roll it back.
+    if incorrect_otp:
+        raise HTTPException(status_code=400, detail="Incorrect OTP.")
 
     return {"message": "Email verified.", "reset_token": reset_token}
 

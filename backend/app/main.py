@@ -1250,11 +1250,14 @@ async def transcribe_tutor_voice(
     if content_type not in allowed_types:
         raise HTTPException(status_code=415, detail="Unsupported audio format.")
 
-    audio_bytes = await request.body()
+    audio_buffer = bytearray()
+    async for chunk in request.stream():
+        if len(audio_buffer) + len(chunk) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Audio file exceeds the 10 MB limit.")
+        audio_buffer.extend(chunk)
+    audio_bytes = bytes(audio_buffer)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="No audio was received.")
-    if len(audio_bytes) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Audio file exceeds the 10 MB limit.")
 
     language = language.strip()
     if language != "auto" and language not in LANGUAGE_CODES:

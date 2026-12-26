@@ -34,7 +34,7 @@ jobs:
 
       - name: Compile backend
         working-directory: backend
-        run: python -m compileall -q app
+        run: python -m compileall -q app scripts
 
       - name: Import FastAPI application
         working-directory: backend

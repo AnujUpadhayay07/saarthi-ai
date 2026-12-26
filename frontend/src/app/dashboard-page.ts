@@ -12,6 +12,16 @@ interface LearningSummary {
   recent_sessions: Array<{ id: number; minutes: number; topic: string; created_at: string }>;
 }
 
+interface QuizHistoryItem {
+  id: number;
+  topic: string;
+  language: string;
+  created_at: string;
+  score: number | null;
+  total: number | null;
+  attempted_at: string | null;
+}
+
 @Component({
   standalone: true,
   imports: [FormsModule, RouterLink],
@@ -114,6 +124,15 @@ interface LearningSummary {
         <a routerLink="/quiz" class="continue-link">Practise with a quiz <span>→</span></a>
       </section>
 
+      <section class="goal-card" style="margin-top:-18px">
+        <div class="section-title"><div><span class="eyebrow">PRACTICE SNAPSHOT</span><h2>Your quiz progress</h2></div><a routerLink="/quiz" class="continue-link">Take a quiz →</a></div>
+        <div class="stats" style="margin:0;grid-template-columns:repeat(3,minmax(0,1fr))">
+          <article class="stat"><span class="stat-label">QUIZZES COMPLETED</span><strong class="stat-value">{{ completedQuizzes }}</strong><span class="stat-foot">Submitted attempts</span></article>
+          <article class="stat"><span class="stat-label">AVERAGE SCORE</span><strong class="stat-value">{{ averageQuizScore }}<small style="font-size:13px">%</small></strong><span class="stat-foot">Across completed quizzes</span></article>
+          <article class="stat"><span class="stat-label">LATEST RESULT</span><strong class="stat-value">{{ latestQuizScore }}</strong><span class="stat-foot">{{ latestQuizLabel }}</span></article>
+        </div>
+      </section>
+
       <div class="section-title"><div><span class="eyebrow">EXPLORE A SUBJECT</span><h2>Where should we begin?</h2></div></div>
       <div class="explore-grid">
         <a routerLink="/tutor" [queryParams]="{topic:'Science'}" class="topic"><span class="topic-number">01 / DISCOVER</span><h3>Science</h3><p>Understand the world around you.</p></a>
@@ -122,7 +141,16 @@ interface LearningSummary {
         <a routerLink="/tutor" [queryParams]="{topic:'General knowledge'}" class="topic"><span class="topic-number">04 / LEARN</span><h3>General knowledge</h3><p>Build a wider view of the world.</p></a>
       </div>
 
-      <div class="section-title"><div><span class="eyebrow">YOUR ACTIVITY</span><h2>Recent learning sessions</h2></div><p>Saved to your account</p></div>
+      <div class="section-title"><div><span class="eyebrow">QUIZ HISTORY</span><h2>Recent practice</h2></div><a routerLink="/quiz" class="continue-link">Open quizzes →</a></div>
+      <section class="recent">
+        @for (item of quizHistory; track item.id) {
+          <div class="recent-row"><div><strong>{{ item.topic }}</strong><small>{{ item.score === null ? 'Not submitted yet' : 'Completed · ' + formatDate(item.attempted_at || item.created_at) }}</small></div><span class="minutes">{{ item.score === null ? 'Pending' : item.score + ' / ' + item.total }}</span></div>
+        } @empty {
+          <p class="empty">Your quiz attempts will appear here after you complete your first practice.</p>
+        }
+      </section>
+
+      <div class="section-title" style="margin-top:30px"><div><span class="eyebrow">YOUR ACTIVITY</span><h2>Recent learning sessions</h2></div><p>Saved to your account</p></div>
       <section class="recent">
         @for (item of summary?.recent_sessions ?? []; track item.id) {
           <div class="recent-row"><div><strong>{{ item.topic }}</strong><small>{{ formatDate(item.created_at) }}</small></div><span class="minutes">{{ item.minutes }} min</span></div>
@@ -136,6 +164,7 @@ interface LearningSummary {
 export class DashboardPage implements OnInit {
   private http = inject(HttpClient);
   summary: LearningSummary | null = null;
+  quizHistory: QuizHistoryItem[] = [];
   loading = true;
   saving = false;
   error = '';
@@ -158,6 +187,20 @@ export class DashboardPage implements OnInit {
   }
 
   get todayMinutes(): number { return this.summary?.today_minutes ?? 0; }
+  get completedQuizzes(): number { return this.quizHistory.filter(item => item.score !== null).length; }
+  get averageQuizScore(): number {
+    const completed = this.quizHistory.filter(item => item.score !== null && item.total);
+    if (!completed.length) return 0;
+    return Math.round(completed.reduce((sum, item) => sum + (item.score! / item.total!) * 100, 0) / completed.length);
+  }
+  get latestQuizScore(): string {
+    const latest = this.quizHistory.find(item => item.score !== null);
+    return latest ? `${latest.score}/${latest.total}` : '—';
+  }
+  get latestQuizLabel(): string {
+    const latest = this.quizHistory.find(item => item.score !== null);
+    return latest ? latest.topic : 'No completed quiz yet';
+  }
   get remainingMinutes(): number { return Math.max(0, this.goalMinutes - this.todayMinutes); }
   get progressPercent(): number { return Math.min(100, Math.round(this.todayMinutes / this.goalMinutes * 100)); }
   get totalHours(): string {
@@ -200,8 +243,9 @@ export class DashboardPage implements OnInit {
 
   private loadSummary(): void {
     this.loading = true;
+    const headers = { Authorization: `Bearer ${this.token}` };
     this.http.get<LearningSummary>(`${API_BASE_URL}/api/learning/summary`, {
-      headers: { Authorization: `Bearer ${this.token}` },
+      headers,
       params: { local_date: this.localDate() }
     }).subscribe({
       next: result => { this.summary = result; this.loading = false; },
@@ -209,6 +253,10 @@ export class DashboardPage implements OnInit {
         this.loading = false;
         this.error = error?.error?.detail || 'Could not load your learning activity. Please refresh the page.';
       }
+    });
+    this.http.get<{items: QuizHistoryItem[]}>(`${API_BASE_URL}/api/quizzes/recent`, { headers }).subscribe({
+      next: result => { this.quizHistory = result.items ?? []; },
+      error: () => { this.quizHistory = []; }
     });
   }
 }

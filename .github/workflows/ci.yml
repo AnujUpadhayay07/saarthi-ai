@@ -40,6 +40,12 @@ jobs:
         working-directory: backend
         run: python -c "from app.main import app; assert app is not None; print('FastAPI application import successful')"
 
+      - name: Install backend test dependencies
+        run: python -m pip install pytest httpx
+
+      - name: Run backend regression tests
+        run: python -m pytest backend/tests -q
+
   frontend-build:
     name: Frontend production build
     runs-on: ubuntu-latest

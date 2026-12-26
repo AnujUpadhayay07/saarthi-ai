@@ -182,3 +182,121 @@ def test_tutor_hourly_limit_prevents_unbounded_api_usage(monkeypatch, tmp_path):
             json={"message": "One more question"},
         )
         assert blocked.status_code == 429
+
+
+
+def test_voice_endpoints_require_authentication():
+    with TestClient(main.app) as client:
+        assert client.post(
+            "/api/tutor/voice/speak",
+            json={"text": "Hello there", "language": "English"},
+        ).status_code == 401
+        assert client.post(
+            "/api/tutor/voice/transcribe",
+            content=b"audio",
+            headers={"Content-Type": "audio/webm"},
+        ).status_code == 401
+
+
+def test_voice_endpoints_stay_disabled_without_explicit_opt_in(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "voice_safe.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_VOICE", "true")
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "voice.safe@example.com", "Voice Safe")
+        speak = client.post(
+            "/api/tutor/voice/speak",
+            headers=_auth(token),
+            json={"text": "Hello there", "language": "English"},
+        )
+        transcribe = client.post(
+            "/api/tutor/voice/transcribe?language=English",
+            headers={**_auth(token), "Content-Type": "audio/webm"},
+            content=b"test-audio",
+        )
+        assert speak.status_code == 503
+        assert transcribe.status_code == 503
+        assert "MOCK_VOICE=false" in speak.json()["detail"]
+
+
+def test_saaras_and_bulbul_voice_apis_use_mocked_sdk_without_network(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "voice_sdk.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_VOICE", "false")
+    monkeypatch.setenv("SARVAM_API_KEY", "voice-test-key")
+    monkeypatch.setenv("SARVAM_TTS_MODEL", "bulbul:v3")
+    monkeypatch.setenv("SARVAM_TTS_SPEAKER", "shubh")
+    main.initialize_database()
+    captured = {"stt": None, "tts": None}
+
+    class FakeSarvam:
+        def __init__(self, api_subscription_key):
+            assert api_subscription_key == "voice-test-key"
+            self.speech_to_text = SimpleNamespace(transcribe=self.transcribe)
+            self.text_to_speech = SimpleNamespace(convert=self.convert)
+
+        def transcribe(self, **kwargs):
+            captured["stt"] = {
+                "model": kwargs["model"],
+                "mode": kwargs["mode"],
+                "language_code": kwargs["language_code"],
+                "file": kwargs["file"].read(),
+            }
+            return SimpleNamespace(transcript="मुझे photosynthesis समझाइए।", language_code="hi-IN")
+
+        def convert(self, **kwargs):
+            captured["tts"] = kwargs
+            return SimpleNamespace(audios=["YXVkaW8tYnl0ZXM="])
+
+    monkeypatch.setattr(main, "SarvamAI", FakeSarvam)
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "voice.sdk@example.com", "Voice SDK")
+        headers = {**_auth(token), "Content-Type": "audio/webm"}
+        stt = client.post(
+            "/api/tutor/voice/transcribe?language=Hindi",
+            headers=headers,
+            content=b"fake-webm-audio",
+        )
+        tts = client.post(
+            "/api/tutor/voice/speak",
+            headers=_auth(token),
+            json={"text": "नमस्ते, आज हम प्रकाश संश्लेषण सीखेंगे।", "language": "Hindi"},
+        )
+
+    assert stt.status_code == 200
+    assert stt.json()["transcript"] == "मुझे photosynthesis समझाइए।"
+    assert captured["stt"] == {
+        "model": "saaras:v4",
+        "mode": "codemix",
+        "language_code": "hi-IN",
+        "file": b"fake-webm-audio",
+    }
+    assert tts.status_code == 200
+    assert tts.json()["audio_base64"] == "YXVkaW8tYnl0ZXM="
+    assert captured["tts"]["model"] == "bulbul:v3"
+    assert captured["tts"]["speaker"] == "shubh"
+    assert captured["tts"]["language_code"] == "hi-IN"
+    assert captured["tts"]["output_audio_codec"] == "mp3"
+
+
+def test_saaras_rejects_unsupported_audio_content_type(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "voice_type.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_VOICE", "false")
+    monkeypatch.setenv("SARVAM_API_KEY", "voice-test-key")
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "voice.type@example.com", "Voice Type")
+        response = client.post(
+            "/api/tutor/voice/transcribe",
+            headers={**_auth(token), "Content-Type": "text/plain"},
+            content=b"not audio",
+        )
+
+    assert response.status_code == 415

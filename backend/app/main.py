@@ -1509,7 +1509,7 @@ def generate_quiz(
                         ),
                     },
                 ],
-                max_tokens=1800,
+                max_tokens=min(8000, 1800 + request.question_count * 120),
             )
             raw = response.choices[0].message.content.strip()
             if raw.startswith("```"):
@@ -1669,6 +1669,7 @@ def recent_quizzes(authorization: str | None = Header(default=None)):
                    a.score, a.total, a.created_at AS attempted_at,
                    d.audience, d.grade_level, d.exam, d.subject, d.difficulty,
                    d.question_count, d.duration_seconds,
+                   d.question_count * d.marks_correct AS max_score,
                    ad.elapsed_seconds, ad.correct_count, ad.wrong_count, ad.unanswered_count
             FROM quizzes q
             JOIN quiz_details d ON d.quiz_id = q.id

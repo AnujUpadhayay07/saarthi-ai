@@ -1139,7 +1139,7 @@ def learning_summary(
             """
             SELECT COALESCE(SUM(minutes), 0) AS today_minutes
             FROM learning_sessions
-            WHERE user_id = ? AND DATE(created_at) = ?
+            WHERE user_id = ? AND DATE(created_at) = DATE(?)
             """,
             (user["id"], today),
         ).fetchone()

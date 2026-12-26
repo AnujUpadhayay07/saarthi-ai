@@ -2,7 +2,7 @@ import { Component, inject, ChangeDetectorRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { timeout } from 'rxjs';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { API_BASE_URL } from './api';
 
 @Component({
@@ -152,6 +152,15 @@ export class LoginPage {
   loading = false;
   notice = '';
 
+  constructor() {
+    if (this.route.snapshot.queryParamMap.has('oauth_error')) {
+      this.notice = 'GitHub sign-in could not be completed. Please try again.';
+      this.router.navigate([], { queryParams: {}, replaceUrl: true });
+    }
+  }
+
+  private route = inject(ActivatedRoute);
+
   submit(): void {
     if (this.loading) return;
 
@@ -192,7 +201,7 @@ export class LoginPage {
   }
 
   githubNotice(): void {
-    this.notice = 'GitHub sign-in is not enabled.';
+    window.location.assign(`${API_BASE_URL}/api/auth/github/start?mode=login`);
   }
 }
 
@@ -390,9 +399,71 @@ export class SignupPage {
   }
 
   githubNotice(): void {
-    this.notice = 'GitHub OAuth will be connected separately.';
+    window.location.assign(`${API_BASE_URL}/api/auth/github/start?mode=register`);
   }
 }
+
+@Component({
+  standalone: true,
+  imports: [RouterLink],
+  template: `
+  <section class="auth-wrap">
+    <div class="auth-card">
+      <span class="auth-kicker">GITHUB SIGN-IN</span>
+      <h1>{{title}}</h1>
+      <p class="auth-subtitle" role="status">{{message}}</p>
+      @if (failed) {
+        <a routerLink="/login" class="button auth-submit">Back to login</a>
+      }
+    </div>
+  </section>
+  `
+})
+export class GithubCallbackPage {
+  private route = inject(ActivatedRoute);
+  private http = inject(HttpClient);
+  private router = inject(Router);
+  private cdr = inject(ChangeDetectorRef);
+
+  title = 'Completing sign-in';
+  message = 'Verifying your GitHub account securely...';
+  failed = false;
+
+  constructor() {
+    const error = this.route.snapshot.queryParamMap.get('oauth_error');
+    const code = this.route.snapshot.queryParamMap.get('code');
+
+    if (error || !code) {
+      this.showError('GitHub sign-in was cancelled or could not be verified. Please try again.');
+      this.router.navigate([], { queryParams: {}, replaceUrl: true });
+      return;
+    }
+
+    this.http.post<{
+      access_token: string;
+      user: { id: number; name: string; email: string };
+    }>(`${API_BASE_URL}/api/auth/github/exchange`, { code })
+      .pipe(timeout({ first: 15000 }))
+      .subscribe({
+        next: result => {
+          sessionStorage.setItem('saarthi_access_token', result.access_token);
+          this.router.navigateByUrl('/learn', { replaceUrl: true });
+        },
+        error: () => {
+          this.showError('This sign-in link expired or was already used. Please start again.');
+          this.router.navigate([], { queryParams: {}, replaceUrl: true });
+        }
+      });
+  }
+
+  private showError(message: string): void {
+    this.title = 'Sign-in unsuccessful';
+    this.message = message;
+    this.failed = true;
+    this.cdr.markForCheck();
+  }
+}
+
 
 @Component({
   standalone: true,
@@ -662,12 +733,14 @@ export class ForgotPasswordPage {
 export class DashboardPage {
   goalMinutes = 30;
   completedMinutes = 0;
-  private readonly storageKey = 'seekho-daily-learning';
+  private readonly storageKey = 'saarthi-daily-learning';
+  private readonly legacyStorageKey = 'seekho-daily-learning';
 
   constructor() {
     const today = new Date().toLocaleDateString('en-CA');
     try {
-      const saved = JSON.parse(localStorage.getItem(this.storageKey) || 'null');
+      const storedProgress = localStorage.getItem(this.storageKey) ?? localStorage.getItem(this.legacyStorageKey);
+      const saved = JSON.parse(storedProgress || 'null');
       if (saved?.date === today) {
         this.goalMinutes = [15, 30, 45, 60].includes(saved.goal) ? saved.goal : 30;
         this.completedMinutes = Math.max(0, Math.min(this.goalMinutes, Number(saved.completed) || 0));

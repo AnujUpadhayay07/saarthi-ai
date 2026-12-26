@@ -20,7 +20,7 @@ export class App implements OnDestroy {
   private loaderTimer?: ReturnType<typeof setTimeout>;
 
   constructor(public router: Router) {
-    const saved = localStorage.getItem('seekho-theme');
+    const saved = localStorage.getItem('saarthi-theme') ?? localStorage.getItem('seekho-theme');
     this.theme.set(saved === 'dark' ? 'dark' : 'light');
     this.applyTheme();
 
@@ -47,12 +47,12 @@ export class App implements OnDestroy {
   }
 
   get isAuth(): boolean {
-    return ['/login', '/signup', '/forgot-password'].includes(this.router.url);
+    return ['/login', '/signup', '/forgot-password', '/auth/callback'].includes(this.router.url.split('?')[0]);
   }
 
   toggleTheme(): void {
     this.theme.update(value => value === 'light' ? 'dark' : 'light');
-    localStorage.setItem('seekho-theme', this.theme());
+    localStorage.setItem('saarthi-theme', this.theme());
     this.applyTheme();
   }
 

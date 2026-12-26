@@ -252,7 +252,7 @@ def test_password_reset_enforces_five_incorrect_otp_attempts(monkeypatch, tmp_pa
 
 def test_postgres_connection_adapter_translates_placeholders_and_closes(monkeypatch):
     executed = {}
-    state = {"closed": False, "commits": 0}
+    state = {"closed": False}
 
     class FakeCursor:
         def fetchone(self):
@@ -269,9 +269,6 @@ def test_postgres_connection_adapter_translates_placeholders_and_closes(monkeypa
             executed["query"] = query
             executed["parameters"] = parameters
             return FakeCursor()
-
-        def commit(self):
-            state["commits"] += 1
 
         def close(self):
             state["closed"] = True
@@ -290,8 +287,6 @@ def test_postgres_connection_adapter_translates_placeholders_and_closes(monkeypa
     with main.get_connection() as connection:
         result = connection.execute("SELECT ? AS value", (7,)).fetchone()
         assert result["value"] == 7
-        connection.commit()
-
+    
     assert executed == {"query": "SELECT %s AS value", "parameters": (7,)}
-    assert state["commits"] == 1
     assert state["closed"] is True

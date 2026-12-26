@@ -193,7 +193,7 @@ def insert_snapshot(connection, snapshot: dict[str, list[tuple]]) -> None:
                 )
 
     sequence_tables = ("users", "sessions") + tuple(
-        table for table in ("learning_sessions", "tutor_history")
+        table for table in ("learning_sessions", "tutor_history", "quizzes", "quiz_attempts")
         if snapshot.get(table)
     )
     for table in sequence_tables:

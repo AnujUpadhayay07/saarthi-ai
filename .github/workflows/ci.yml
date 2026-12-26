@@ -67,3 +67,4 @@ jobs:
       - name: Build Angular production application
         working-directory: frontend
         run: npm run build
+# Keep regression coverage for database migration and authentication changes in this workflow.

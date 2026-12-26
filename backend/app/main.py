@@ -4,10 +4,12 @@ import sqlite3
 import secrets
 import hashlib
 import hmac
+import json
 import time
 import smtplib
 from contextlib import contextmanager
 from email.message import EmailMessage
+from urllib.request import Request, urlopen
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -350,18 +352,8 @@ def logout(authorization: str | None = Header(default=None)):
 
 
 def send_password_reset_email(recipient: str, otp: str):
-    smtp_email = os.getenv("SMTP_EMAIL", "").strip()
-    smtp_password = os.getenv("SMTP_APP_PASSWORD", "").replace(" ", "")
-
-    if not smtp_email or not smtp_password:
-        raise RuntimeError("Gmail SMTP is not configured.")
-
-    message = EmailMessage()
-    message["Subject"] = "Your Seekho AI password reset code"
-    message["From"] = f"Seekho AI <{smtp_email}>"
-    message["To"] = recipient
-    message.set_content(
-        f"""Hello,
+    subject = "Your Seekho AI password reset code"
+    body = f"""Hello,
 
 Your Seekho AI password reset code is: {otp}
 
@@ -372,7 +364,49 @@ If you did not request this, you can ignore this email.
 
 Seekho AI Support
 """
-    )
+
+    brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
+    if brevo_api_key:
+        sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+        if not sender_email:
+            raise RuntimeError("BREVO_SENDER_EMAIL is required when Brevo is configured.")
+
+        payload = {
+            "sender": {
+                "name": os.getenv("BREVO_SENDER_NAME", "Seekho AI").strip() or "Seekho AI",
+                "email": sender_email,
+            },
+            "to": [{"email": recipient}],
+            "subject": subject,
+            "textContent": body,
+        }
+        request = Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_api_key,
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        with urlopen(request, timeout=15) as response:
+            if response.status not in (200, 201, 202):
+                raise RuntimeError("Brevo did not accept the email request.")
+        return
+
+    # Gmail SMTP remains available for local development. Render Free blocks
+    # outbound SMTP ports, so configure BREVO_API_KEY for the hosted service.
+    smtp_email = os.getenv("SMTP_EMAIL", "").strip()
+    smtp_password = os.getenv("SMTP_APP_PASSWORD", "").replace(" ", "")
+    if not smtp_email or not smtp_password:
+        raise RuntimeError("Configure Brevo API or Gmail SMTP for email delivery.")
+
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = f"Seekho AI <{smtp_email}>"
+    message["To"] = recipient
+    message.set_content(body)
 
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
         server.ehlo()
@@ -380,7 +414,6 @@ Seekho AI Support
         server.ehlo()
         server.login(smtp_email, smtp_password)
         server.send_message(message)
-
 
 @app.post("/api/auth/password-reset/request")
 def request_password_reset(request: PasswordResetRequest):

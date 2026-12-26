@@ -17,6 +17,9 @@ interface ChatMessage {
   content: string;
   mode?: string;
   language?: string;
+  translation?: string;
+  translationLanguage?: string;
+  translating?: boolean;
 }
 
 @Component({
@@ -58,7 +61,11 @@ interface ChatMessage {
     .voice-btn,.listen-btn{padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-size:10px;font-weight:700;cursor:pointer}
     .voice-btn.active{border-color:var(--danger);color:var(--danger)}
     .listen-btn{display:inline-flex;margin-top:9px;color:var(--brand)}
-    .voice-btn:disabled,.listen-btn:disabled{opacity:.45;cursor:not-allowed}
+    .message-tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+    .translate-btn{padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-size:10px;font-weight:700;cursor:pointer}
+    .translated-block{margin-top:10px;padding:10px 11px;border-left:2px solid var(--brand);border-radius:0 8px 8px 0;background:var(--brand-soft);font-size:12px;line-height:1.7;white-space:pre-wrap}
+    .translated-block small{display:block;margin-bottom:4px;color:var(--muted);font-size:9px;font-weight:800}
+    .voice-btn:disabled,.listen-btn:disabled,.translate-btn:disabled{opacity:.45;cursor:not-allowed}
     .below-note{margin:12px 2px;color:var(--muted);font-size:10px}
     @media(max-width:560px){.tutor-wrap{width:calc(100% - 28px);padding-top:25px}.messages{padding:17px 12px;min-height:350px}.message{max-width:96%}.composer-bottom{flex-wrap:wrap}.counter{margin-left:auto}}
   `],
@@ -83,7 +90,7 @@ interface ChatMessage {
           @for (message of messages; track $index) {
             <article class="message" [class.user]="message.role === 'user'">
               <span class="avatar">{{ message.role === 'user' ? 'You' : 'S' }}</span>
-              <div class="bubble">{{ message.content }}@if (message.mode) { <small class="message-meta">{{ message.mode === 'sarvam' ? 'Sarvam AI · 105B' : 'Development preview' }}</small> }@if (message.role === 'assistant') { <button type="button" class="listen-btn" (click)="speak(message)" [disabled]="speaking"> {{ speaking ? 'Playing audio...' : '▶ Listen' }} </button> }</div>
+              <div class="bubble">{{ message.content }}@if (message.mode) { <small class="message-meta">{{ message.mode === 'sarvam' ? 'Sarvam AI · 105B' : 'Development preview' }}</small> }@if (message.role === 'assistant') { <div class="message-tools"><button type="button" class="translate-btn" (click)="translate(message)" [disabled]="message.translating">{{ message.translating ? 'Translating...' : 'Translate to ' + translationLanguage }}</button><button type="button" class="listen-btn" (click)="speak(message)" [disabled]="speaking"> {{ speaking ? 'Playing audio...' : '▶ Listen' }} </button></div> }@if (message.translation) { <div class="translated-block"><small>Mayura · {{ message.translationLanguage }}</small>{{ message.translation }}</div> }</div>
             </article>
           }
           @if (loading) {
@@ -98,6 +105,10 @@ interface ChatMessage {
             <label for="tutor-language">Answer in</label>
             <select id="tutor-language" name="language" [(ngModel)]="language">
               <option>English</option><option>Hindi</option><option>Bengali</option><option>Tamil</option><option>Telugu</option><option>Marathi</option>
+            </select>
+            <label for="translation-language">Translate to</label>
+            <select id="translation-language" name="translationLanguage" [(ngModel)]="translationLanguage">
+              <option>Hindi</option><option>English</option><option>Bengali</option><option>Tamil</option><option>Telugu</option><option>Marathi</option>
             </select>
             <button type="button" class="voice-btn" [class.active]="recording" (click)="recording ? stopRecording() : startRecording()" [disabled]="transcribing">{{ recording ? 'Stop recording · ' + recordingSeconds + 's' : transcribing ? 'Transcribing...' : '🎙 Ask by voice' }}</button>
             <span class="counter">{{ question.length }}/2000</span>
@@ -116,6 +127,7 @@ export class TutorPage implements OnInit, OnDestroy {
   messages: ChatMessage[] = [];
   question = '';
   language = 'English';
+  translationLanguage = 'Hindi';
   loading = false;
   error = '';
   recording = false;
@@ -231,6 +243,28 @@ export class TutorPage implements OnInit, OnDestroy {
       error: error => {
         this.error = error?.error?.detail || 'Voice transcription failed. Please try again.';
         this.transcribing = false;
+      }
+    });
+  }
+
+  translate(message: ChatMessage): void {
+    if (message.translating || message.role !== 'assistant') return;
+    message.translating = true;
+    this.error = '';
+    const target = this.translationLanguage;
+    this.http.post<{ translated_text: string }>(
+      `${API_BASE_URL}/api/tutor/translate`,
+      { text: message.content.slice(0, 2500), target_language: target },
+      { headers: { Authorization: `Bearer ${this.token}` } }
+    ).subscribe({
+      next: result => {
+        message.translation = result.translated_text;
+        message.translationLanguage = target;
+        message.translating = false;
+      },
+      error: error => {
+        message.translating = false;
+        this.error = error?.error?.detail || 'Could not translate this explanation.';
       }
     });
   }

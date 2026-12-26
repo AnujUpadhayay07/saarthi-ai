@@ -108,3 +108,47 @@ def test_insert_snapshot_uses_psycopg_cursor_executemany():
     assert "INSERT INTO users" in calls["batches"][0][0]
     assert "INSERT INTO sessions" in calls["batches"][1][0]
     assert len(calls["sequences"]) == 2
+
+
+
+def test_insert_snapshot_includes_learning_records():
+    from scripts.migrate_sqlite_to_postgres import insert_snapshot
+
+    batches = []
+    sequences = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def executemany(self, query, rows):
+            batches.append((query, rows))
+
+    class FakeConnection:
+        def cursor(self):
+            return FakeCursor()
+
+        def execute(self, query):
+            sequences.append(query)
+
+    snapshot = {
+        "users": [(4, "Learner", "learner@example.com", "hash", "2026-12-26 10:00:00")],
+        "sessions": [],
+        "password_reset_otps": [],
+        "login_rate_limits": [],
+        "github_accounts": [],
+        "learning_sessions": [(1, 4, 20, "Science", "2026-12-26 10:10:00")],
+        "tutor_history": [(1, 4, "Explain light", "Light is...", "English", "mock", "2026-12-26 10:11:00")],
+        "tutor_rate_limits": [(4, 3, 1900000000)],
+    }
+
+    insert_snapshot(FakeConnection(), snapshot)
+
+    sql = [query for query, _ in batches]
+    assert any("INSERT INTO learning_sessions" in query for query in sql)
+    assert any("INSERT INTO tutor_history" in query for query in sql)
+    assert any("INSERT INTO tutor_rate_limits" in query for query in sql)
+    assert len(sequences) == 3

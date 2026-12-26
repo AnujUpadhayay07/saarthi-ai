@@ -16,7 +16,7 @@ Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year 
 - Multilingual tutor responses for supported language prompts
 
 ## Next planned features
-- Interactive quizzes and structured revision
+- Structured revision plans and topic-wise learning paths
 
 ## Sarvam product integration status
 
@@ -39,7 +39,7 @@ Do not mark a product as used in the hackathon submission until its correspondin
 2. Create a Python virtual environment.
 3. Install dependencies.
 4. Copy `.env.example` to `.env` and add your configuration.
-5. Keep `MOCK_AI=true`, `MOCK_VOICE=true`, `MOCK_TRANSLATION=true` and `MOCK_QUIZ=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B; set `MOCK_VOICE=false` separately to enable Saaras and Bulbul.
+5. Keep `MOCK_AI=true`, `MOCK_VOICE=true`, `MOCK_TRANSLATION=true` and `MOCK_QUIZ=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B; set `MOCK_VOICE=false` separately to enable Saaras and Bulbul, `MOCK_TRANSLATION=false` to enable Mayura, and `MOCK_QUIZ=false` to enable live quiz generation.
 
 Never commit API keys or `.env` files.
 

@@ -118,6 +118,14 @@ def initialize_database():
                 reset_token_expires_at BIGINT
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS login_rate_limits (
+                key_hash TEXT PRIMARY KEY,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                window_started_at BIGINT NOT NULL,
+                locked_until BIGINT NOT NULL DEFAULT 0
+            )
+            """,
         )
     else:
         statements = (
@@ -150,6 +158,14 @@ def initialize_database():
                 last_sent_at INTEGER NOT NULL,
                 reset_token_hash TEXT,
                 reset_token_expires_at INTEGER
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS login_rate_limits (
+                key_hash TEXT PRIMARY KEY,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                window_started_at INTEGER NOT NULL,
+                locked_until INTEGER NOT NULL DEFAULT 0
             )
             """,
         )
@@ -353,14 +369,56 @@ def register(request: RegisterRequest):
 
 @app.post("/api/auth/login")
 def login(request: LoginRequest):
+    now = int(time.time())
+    rate_key = hashlib.sha256(request.email.encode("utf-8")).hexdigest()
+
     with get_connection() as connection:
+        rate = connection.execute(
+            "SELECT attempts, window_started_at, locked_until "
+            "FROM login_rate_limits WHERE key_hash = ?",
+            (rate_key,),
+        ).fetchone()
+
+        if rate and rate["locked_until"] > now:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many login attempts. Please try again in 15 minutes.",
+            )
+
         user = connection.execute(
             "SELECT id, name, email, password_hash FROM users WHERE email = ?",
             (request.email,),
         ).fetchone()
 
         if not user or not verify_password(request.password, user["password_hash"]):
+            connection.execute(
+                """
+                INSERT INTO login_rate_limits
+                    (key_hash, attempts, window_started_at, locked_until)
+                VALUES (?, 1, ?, 0)
+                ON CONFLICT(key_hash) DO UPDATE SET
+                    attempts = CASE
+                        WHEN login_rate_limits.window_started_at <= ? THEN 1
+                        ELSE login_rate_limits.attempts + 1
+                    END,
+                    window_started_at = CASE
+                        WHEN login_rate_limits.window_started_at <= ?
+                        THEN excluded.window_started_at
+                        ELSE login_rate_limits.window_started_at
+                    END,
+                    locked_until = CASE
+                        WHEN login_rate_limits.window_started_at <= ? THEN 0
+                        WHEN login_rate_limits.attempts + 1 >= 5 THEN ? + 900
+                        ELSE login_rate_limits.locked_until
+                    END
+                """,
+                (rate_key, now, now - 900, now - 900, now - 900, now),
+            )
             raise HTTPException(status_code=401, detail="Incorrect email or password.")
+
+        connection.execute(
+            "DELETE FROM login_rate_limits WHERE key_hash = ?", (rate_key,)
+        )
 
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()

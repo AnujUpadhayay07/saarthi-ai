@@ -37,12 +37,21 @@ def test_read_sqlite_snapshot_preserves_authentication_records(tmp_path):
                 reset_token_hash TEXT,
                 reset_token_expires_at INTEGER
             );
+            CREATE TABLE github_accounts (
+                user_id INTEGER PRIMARY KEY,
+                github_id INTEGER NOT NULL UNIQUE,
+                github_login TEXT NOT NULL,
+                avatar_url TEXT,
+                created_at TEXT NOT NULL
+            );
             INSERT INTO users VALUES
                 (7, 'Test User', 'test@example.com', 'password-hash', '2026-12-26 10:00:00');
             INSERT INTO sessions VALUES
                 (9, 7, 'session-hash', 2000000000, '2026-12-26 10:01:00');
             INSERT INTO password_reset_otps VALUES
                 ('test@example.com', 'salt', 'otp-hash', 2000000000, 2, 1900000000, 'reset-hash', 2000000000);
+            INSERT INTO github_accounts VALUES
+                (7, 123456, 'test-user', 'https://avatars.githubusercontent.com/u/123456', '2026-12-26 10:02:00');
             """
         )
 
@@ -56,6 +65,9 @@ def test_read_sqlite_snapshot_preserves_authentication_records(tmp_path):
     ]
     assert snapshot["password_reset_otps"] == [
         ("test@example.com", "salt", "otp-hash", 2000000000, 2, 1900000000, "reset-hash", 2000000000)
+    ]
+    assert snapshot["github_accounts"] == [
+        (7, 123456, "test-user", "https://avatars.githubusercontent.com/u/123456", "2026-12-26 10:02:00")
     ]
 
 
@@ -87,6 +99,7 @@ def test_insert_snapshot_uses_psycopg_cursor_executemany():
         "sessions": [(2, 1, "token-hash", 2000000000, "2026-12-26 10:01:00")],
         "password_reset_otps": [],
         "login_rate_limits": [],
+        "github_accounts": [],
     }
 
     insert_snapshot(FakeConnection(), snapshot)

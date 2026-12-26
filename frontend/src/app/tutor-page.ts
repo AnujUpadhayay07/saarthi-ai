@@ -260,7 +260,16 @@ export class TutorPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.stopRecording();
+    if (this.recordingTimer !== undefined) window.clearInterval(this.recordingTimer);
+    if (this.recordingTimeout !== undefined) window.clearTimeout(this.recordingTimeout);
+    this.recordingTimer = undefined;
+    this.recordingTimeout = undefined;
+    if (this.recorder && this.recorder.state !== 'inactive') {
+      this.recorder.onstop = null;
+      this.recorder.stop();
+    }
+    this.recordingStream?.getTracks().forEach(track => track.stop());
+    this.recordingStream = undefined;
     this.activeAudio?.pause();
     this.activeAudio = undefined;
   }

@@ -108,3 +108,77 @@ def test_tutor_answers_are_saved_and_history_is_private(monkeypatch, tmp_path):
         )
         assert second_history.status_code == 200
         assert second_history.json()["items"] == []
+
+
+
+def test_tutor_uses_recent_private_context_for_sarvam_calls(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "tutor_context.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
+    monkeypatch.setenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations")
+    main.initialize_database()
+    captured = []
+
+    class FakeSarvam:
+        def __init__(self, api_subscription_key):
+            assert api_subscription_key == "test-key"
+            self.chat = SimpleNamespace(completions_v2=self.complete)
+
+        def complete(self, **kwargs):
+            captured.append(kwargs)
+            answer = f"Test answer {len(captured)}"
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=answer))]
+            )
+
+    monkeypatch.setattr(main, "SarvamAI", FakeSarvam)
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "context.learner@example.com", "Context Learner")
+        first = client.post(
+            "/api/tutor/chat",
+            headers=_auth(token),
+            json={"message": "Explain gravity", "language": "English"},
+        )
+        second = client.post(
+            "/api/tutor/chat",
+            headers=_auth(token),
+            json={"message": "Give me an example", "language": "English"},
+        )
+
+    assert first.status_code == 200
+    assert first.json()["mode"] == "sarvam"
+    assert second.status_code == 200
+    assert len(captured) == 2
+    assert captured[0]["model"] == "sarvam-105b-conversations"
+    second_messages = captured[1]["messages"]
+    assert {"role": "user", "content": "Explain gravity"} in second_messages
+    assert {"role": "assistant", "content": "Test answer 1"} in second_messages
+    assert second_messages[-1] == {"role": "user", "content": "Give me an example"}
+
+
+def test_tutor_hourly_limit_prevents_unbounded_api_usage(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "tutor_rate_limit.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_AI", "true")
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "rate.learner@example.com", "Rate Learner")
+        for index in range(20):
+            response = client.post(
+                "/api/tutor/chat",
+                headers=_auth(token),
+                json={"message": f"Question number {index + 1}"},
+            )
+            assert response.status_code == 200
+
+        blocked = client.post(
+            "/api/tutor/chat",
+            headers=_auth(token),
+            json={"message": "One more question"},
+        )
+        assert blocked.status_code == 429

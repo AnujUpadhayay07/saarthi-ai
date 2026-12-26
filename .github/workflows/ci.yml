@@ -68,3 +68,5 @@ jobs:
         working-directory: frontend
         run: npm run build
 # Keep regression coverage for database migration and authentication changes in this workflow.
+
+# Keep GitHub OAuth registration, PKCE and one-time exchange regression tests in CI.

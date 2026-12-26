@@ -528,11 +528,17 @@ def _github_config():
     local_hosts = {"localhost", "127.0.0.1"}
     callback_is_local = callback_parts.scheme == "http" and callback_parts.hostname in local_hosts
     frontend_is_local = frontend_parts.scheme == "http" and frontend_parts.hostname in local_hosts
-    if not (callback_parts.scheme == "https" or callback_is_local):
+    if (
+        not callback_parts.hostname or callback_parts.username or callback_parts.password
+        or not (callback_parts.scheme == "https" or callback_is_local)
+    ):
         raise HTTPException(status_code=503, detail="GitHub callback URL must use HTTPS.")
     if callback_parts.path != "/api/auth/github/callback" or callback_parts.query or callback_parts.fragment:
         raise HTTPException(status_code=503, detail="GitHub callback URL path is invalid.")
-    if not (frontend_parts.scheme == "https" or frontend_is_local):
+    if (
+        not frontend_parts.hostname or frontend_parts.username or frontend_parts.password
+        or not (frontend_parts.scheme == "https" or frontend_is_local)
+    ):
         raise HTTPException(status_code=503, detail="Frontend URL must use HTTPS.")
     if frontend_parts.path not in {"", "/"} or frontend_parts.query or frontend_parts.fragment:
         raise HTTPException(status_code=503, detail="FRONTEND_URL must be an origin without a path.")

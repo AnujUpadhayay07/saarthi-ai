@@ -172,6 +172,14 @@ def ensure_postgres_schema(connection) -> None:
         connection.execute(statement)
 
 
+def existing_public_tables(connection) -> set[str]:
+    rows = connection.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema = 'public'"
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
 def target_row_counts(connection) -> dict[str, int]:
     return {
         table: connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
@@ -214,8 +222,23 @@ def migrate(source: Path, database_url: str, apply: bool) -> None:
     source_counts = {table: len(snapshot[table]) for table in TABLES}
 
     with psycopg.connect(database_url, connect_timeout=10) as connection:
-        ensure_postgres_schema(connection)
-        destination_counts = target_row_counts(connection)
+        if apply:
+            # Schema creation and data copy stay in the same transaction.
+            ensure_postgres_schema(connection)
+            destination_counts = target_row_counts(connection)
+        else:
+            # A dry run must be strictly read-only: never create tables or commit DDL.
+            existing = existing_public_tables(connection)
+            present = existing.intersection(TABLES)
+            if present and present != set(TABLES):
+                raise RuntimeError(
+                    "Target database has an incomplete Saarthi AI schema. "
+                    "No changes were made; inspect it before migrating."
+                )
+            destination_counts = (
+                target_row_counts(connection) if present else {table: 0 for table in TABLES}
+            )
+
         if any(destination_counts.values()):
             raise RuntimeError(
                 "Refusing to migrate: target database is not empty. "
@@ -227,7 +250,9 @@ def migrate(source: Path, database_url: str, apply: bool) -> None:
         print(f"Target PostgreSQL rows before migration: {destination_counts}")
 
         if not apply:
-            print("DRY RUN ONLY: no user, session, or OTP data was copied.")
+            print("DRY RUN ONLY: no schema or data changes were made.")
+            if not existing.intersection(TABLES):
+                print("The Saarthi AI schema will be created only when --apply is used.")
             print("Re-run with --apply to perform the migration.")
             return
 
@@ -235,7 +260,6 @@ def migrate(source: Path, database_url: str, apply: bool) -> None:
 
     print("Migration completed successfully.")
     print(f"Rows copied: {source_counts}")
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)

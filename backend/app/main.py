@@ -10,6 +10,7 @@ import hmac
 import json
 import time
 import smtplib
+import io
 from contextlib import contextmanager
 from email.message import EmailMessage
 from urllib.request import Request as URLRequest, urlopen
@@ -403,6 +404,11 @@ class TutorRequest(BaseModel):
 class LearningSessionRequest(BaseModel):
     minutes: int = Field(ge=1, le=180)
     topic: str = Field(default="General learning", min_length=1, max_length=80)
+
+
+class TutorVoiceRequest(BaseModel):
+    text: str = Field(min_length=2, max_length=2500)
+    language: str = "English"
 
 
 class TutorResponse(BaseModel):
@@ -853,6 +859,35 @@ def github_oauth_exchange(request: GithubCodeExchangeRequest):
     }
 
 
+def _consume_ai_request(user_id: int):
+    now = int(time.time())
+    with get_connection() as connection:
+        usage = connection.execute(
+            """
+            INSERT INTO tutor_rate_limits (user_id, requests, window_started_at)
+            VALUES (?, 1, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                requests = CASE
+                    WHEN tutor_rate_limits.window_started_at <= ? THEN 1
+                    ELSE tutor_rate_limits.requests + 1
+                END,
+                window_started_at = CASE
+                    WHEN tutor_rate_limits.window_started_at <= ?
+                    THEN excluded.window_started_at
+                    ELSE tutor_rate_limits.window_started_at
+                END
+            RETURNING requests
+            """,
+            (user_id, now, now - 3600, now - 3600),
+        ).fetchone()
+
+    if usage["requests"] > 20:
+        raise HTTPException(
+            status_code=429,
+            detail="You've reached the hourly Saarthi AI usage limit. Please try again later.",
+        )
+
+
 def _authenticated_user(authorization: str | None):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required.")
@@ -1180,6 +1215,123 @@ def log_learning_session(
     return {"session": dict(session)}
 
 
+LANGUAGE_CODES = {
+    "English": "en-IN",
+    "Hindi": "hi-IN",
+    "Bengali": "bn-IN",
+    "Tamil": "ta-IN",
+    "Telugu": "te-IN",
+    "Marathi": "mr-IN",
+}
+
+
+@app.post("/api/tutor/voice/transcribe")
+async def transcribe_tutor_voice(
+    request: APIRequest,
+    authorization: str | None = Header(default=None),
+    language: str = "auto",
+):
+    user = _authenticated_user(authorization)
+    if os.getenv("MOCK_VOICE", "true").lower() == "true":
+        raise HTTPException(
+            status_code=503,
+            detail="Voice services are disabled in safe development mode. Set MOCK_VOICE=false to enable Saaras and Bulbul API calls.",
+        )
+
+    api_key = os.getenv("SARVAM_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Sarvam voice services are not configured.")
+
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    allowed_types = {
+        "audio/webm", "audio/wav", "audio/x-wav", "audio/mpeg",
+        "audio/mp4", "audio/ogg", "audio/aac", "audio/flac",
+    }
+    if content_type not in allowed_types:
+        raise HTTPException(status_code=415, detail="Unsupported audio format.")
+
+    audio_bytes = await request.body()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="No audio was received.")
+    if len(audio_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio file exceeds the 10 MB limit.")
+
+    language = language.strip()
+    if language != "auto" and language not in LANGUAGE_CODES:
+        raise HTTPException(status_code=422, detail="Unsupported transcription language.")
+
+    _consume_ai_request(user["id"])
+    audio_file = io.BytesIO(audio_bytes)
+    audio_file.name = "saarthi-voice-input.webm" if content_type == "audio/webm" else f"saarthi-voice-input.{content_type.split('/')[-1]}"
+    kwargs = {
+        "file": audio_file,
+        "model": "saaras:v4",
+        "mode": "codemix" if language == "Hindi" else "transcribe",
+    }
+    if language != "auto":
+        kwargs["language_code"] = LANGUAGE_CODES[language]
+
+    try:
+        client = SarvamAI(api_subscription_key=api_key)
+        response = client.speech_to_text.transcribe(**kwargs)
+        transcript = getattr(response, "transcript", "") or ""
+        if not transcript.strip():
+            raise RuntimeError("Saaras returned an empty transcript.")
+        return {
+            "transcript": transcript.strip(),
+            "language_code": getattr(response, "language_code", None),
+            "model": "saaras:v4",
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Voice transcription failed. Please try again.")
+
+
+@app.post("/api/tutor/voice/speak")
+def speak_tutor_answer(
+    request: TutorVoiceRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = _authenticated_user(authorization)
+    if os.getenv("MOCK_VOICE", "true").lower() == "true":
+        raise HTTPException(
+            status_code=503,
+            detail="Voice services are disabled in safe development mode. Set MOCK_VOICE=false to enable Saaras and Bulbul API calls.",
+        )
+
+    api_key = os.getenv("SARVAM_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Sarvam voice services are not configured.")
+
+    language_code = LANGUAGE_CODES.get(request.language.strip())
+    if not language_code:
+        raise HTTPException(status_code=422, detail="Unsupported speech language.")
+
+    _consume_ai_request(user["id"])
+    try:
+        client = SarvamAI(api_subscription_key=api_key)
+        response = client.text_to_speech.convert(
+            text=request.text.strip(),
+            language_code=language_code,
+            model=os.getenv("SARVAM_TTS_MODEL", "bulbul:v3"),
+            speaker=os.getenv("SARVAM_TTS_SPEAKER", "shubh"),
+            output_audio_codec="mp3",
+        )
+        audios = getattr(response, "audios", None) or []
+        if not audios or not isinstance(audios[0], str):
+            raise RuntimeError("Bulbul returned no audio.")
+        return {
+            "audio_base64": audios[0],
+            "mime_type": "audio/mpeg",
+            "model": os.getenv("SARVAM_TTS_MODEL", "bulbul:v3"),
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Speech generation failed. Please try again.")
+
+
 @app.get("/api/tutor/history")
 def tutor_history(authorization: str | None = Header(default=None)):
     user = _authenticated_user(authorization)
@@ -1201,26 +1353,8 @@ def tutor_chat(
     authorization: str | None = Header(default=None),
 ):
     user = _authenticated_user(authorization)
-    now = int(time.time())
+    _consume_ai_request(user["id"])
     with get_connection() as connection:
-        usage = connection.execute(
-            """
-            INSERT INTO tutor_rate_limits (user_id, requests, window_started_at)
-            VALUES (?, 1, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-                requests = CASE
-                    WHEN tutor_rate_limits.window_started_at <= ? THEN 1
-                    ELSE tutor_rate_limits.requests + 1
-                END,
-                window_started_at = CASE
-                    WHEN tutor_rate_limits.window_started_at <= ?
-                    THEN excluded.window_started_at
-                    ELSE tutor_rate_limits.window_started_at
-                END
-            RETURNING requests
-            """,
-            (user["id"], now, now - 3600, now - 3600),
-        ).fetchone()
         previous_turns = connection.execute(
             """
             SELECT question, answer
@@ -1230,12 +1364,6 @@ def tutor_chat(
             """,
             (user["id"],),
         ).fetchall()
-
-    if usage["requests"] > 20:
-        raise HTTPException(
-            status_code=429,
-            detail="You've reached the hourly tutor limit. Please try again later.",
-        )
 
     conversation_messages = []
     for turn in reversed(previous_turns):

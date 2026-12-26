@@ -300,3 +300,72 @@ def test_saaras_rejects_unsupported_audio_content_type(monkeypatch, tmp_path):
         )
 
     assert response.status_code == 415
+
+
+
+def test_mayura_translation_requires_auth_and_explicit_opt_in(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "mayura_safe.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_TRANSLATION", "true")
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        unauthenticated = client.post(
+            "/api/tutor/translate",
+            json={"text": "Hello, how are you?", "target_language": "Hindi"},
+        )
+        assert unauthenticated.status_code == 401
+
+        token = _create_account(client, "mayura.safe@example.com", "Mayura Safe")
+        disabled = client.post(
+            "/api/tutor/translate",
+            headers=_auth(token),
+            json={"text": "Hello, how are you?", "target_language": "Hindi"},
+        )
+        assert disabled.status_code == 503
+        assert "MOCK_TRANSLATION=false" in disabled.json()["detail"]
+
+
+def test_mayura_translation_chunks_long_answers_and_uses_mocked_sdk(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "mayura_sdk.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_TRANSLATION", "false")
+    monkeypatch.setenv("SARVAM_API_KEY", "mayura-test-key")
+    main.initialize_database()
+    calls = []
+
+    class FakeSarvam:
+        def __init__(self, api_subscription_key):
+            assert api_subscription_key == "mayura-test-key"
+            self.text = SimpleNamespace(translate=self.translate)
+
+        def translate(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                translated_text=f"अनुवाद {len(calls)}",
+                source_language_code="en-IN",
+            )
+
+    monkeypatch.setattr(main, "SarvamAI", FakeSarvam)
+    long_answer = " ".join(["learning"] * 250)
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "mayura.sdk@example.com", "Mayura SDK")
+        response = client.post(
+            "/api/tutor/translate",
+            headers=_auth(token),
+            json={"text": long_answer, "target_language": "Hindi"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["translated_text"] == "अनुवाद 1 अनुवाद 2"
+    assert response.json()["model"] == "mayura:v1"
+    assert response.json()["source_language_code"] == "en-IN"
+    assert len(calls) == 2
+    assert all(len(call["input"]) <= 1000 for call in calls)
+    assert all(call["source_language_code"] == "auto" for call in calls)
+    assert all(call["target_language_code"] == "hi-IN" for call in calls)
+    assert all(call["mode"] == "modern-colloquial" for call in calls)
+    assert all(call["output_script"] == "fully-native" for call in calls)

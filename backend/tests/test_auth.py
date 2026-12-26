@@ -200,3 +200,50 @@ def test_brevo_email_uses_https_api(monkeypatch):
     assert captured["payload"]["sender"]["email"] == "verified@example.com"
     assert captured["payload"]["to"] == [{"email": "student@example.com"}]
     assert "123456" in captured["payload"]["textContent"]
+
+
+
+def test_password_reset_enforces_five_incorrect_otp_attempts(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "otp_attempts.db")
+    main.initialize_database()
+
+    delivered = {}
+
+    def fake_send_email(recipient, otp):
+        delivered.update(recipient=recipient, otp=otp)
+
+    monkeypatch.setattr(main, "send_password_reset_email", fake_send_email)
+    email = "otp.limit@example.com"
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/auth/register",
+            json={"name": "OTP Limit", "email": email, "password": "LimitPass@123"},
+        )
+        assert response.status_code == 201
+
+        response = client.post(
+            "/api/auth/password-reset/request", json={"email": email}
+        )
+        assert response.status_code == 200
+
+        wrong_otp = "000000" if delivered["otp"] != "000000" else "000001"
+        for _ in range(5):
+            response = client.post(
+                "/api/auth/password-reset/verify",
+                json={"email": email, "otp": wrong_otp},
+            )
+            assert response.status_code == 400
+
+        with main.get_connection() as connection:
+            record = connection.execute(
+                "SELECT attempts FROM password_reset_otps WHERE email = ?",
+                (email,),
+            ).fetchone()
+        assert record["attempts"] == 5
+
+        response = client.post(
+            "/api/auth/password-reset/verify",
+            json={"email": email, "otp": delivered["otp"]},
+        )
+        assert response.status_code == 429

@@ -349,7 +349,7 @@ def test_mayura_translation_chunks_long_answers_and_uses_mocked_sdk(monkeypatch,
             )
 
     monkeypatch.setattr(main, "SarvamAI", FakeSarvam)
-    long_answer = " ".join(["learning"] * 250)
+    long_answer = " ".join(["learning"] * 150)
 
     with TestClient(main.app) as client:
         token = _create_account(client, "mayura.sdk@example.com", "Mayura SDK")

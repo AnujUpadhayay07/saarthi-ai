@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-TABLES = ("users", "sessions", "password_reset_otps", "login_rate_limits")
+TABLES = ("users", "sessions", "password_reset_otps", "login_rate_limits", "github_accounts")
 COLUMNS = {
     "users": ("id", "name", "email", "password_hash", "created_at"),
     "sessions": ("id", "user_id", "token_hash", "expires_at", "created_at"),
@@ -25,6 +25,7 @@ COLUMNS = {
         "last_sent_at", "reset_token_hash", "reset_token_expires_at",
     ),
     "login_rate_limits": ("key_hash", "attempts", "window_started_at", "locked_until"),
+    "github_accounts": ("user_id", "github_id", "github_login", "avatar_url", "created_at"),
 }
 SCHEMA = (
     """
@@ -63,6 +64,15 @@ SCHEMA = (
         attempts INTEGER NOT NULL DEFAULT 0,
         window_started_at BIGINT NOT NULL,
         locked_until BIGINT NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS github_accounts (
+        user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        github_id BIGINT NOT NULL UNIQUE,
+        github_login TEXT NOT NULL,
+        avatar_url TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
     """,
 )

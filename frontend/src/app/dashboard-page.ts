@@ -109,6 +109,11 @@ interface LearningSummary {
         </div>
       </section>
 
+      <section class="continue-card" style="margin:0 0 28px">
+        <div><span class="eyebrow">CHECK YOUR UNDERSTANDING</span><h2>Ready for a quick challenge?</h2><p>Create a five-question quiz, get your score and review explanations.</p></div>
+        <a routerLink="/quiz" class="continue-link">Practise with a quiz <span>→</span></a>
+      </section>
+
       <div class="section-title"><div><span class="eyebrow">EXPLORE A SUBJECT</span><h2>Where should we begin?</h2></div></div>
       <div class="explore-grid">
         <a routerLink="/tutor" [queryParams]="{topic:'Science'}" class="topic"><span class="topic-number">01 / DISCOVER</span><h3>Science</h3><p>Understand the world around you.</p></a>

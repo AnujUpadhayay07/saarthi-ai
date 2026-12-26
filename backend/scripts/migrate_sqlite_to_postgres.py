@@ -81,7 +81,7 @@ def read_sqlite_snapshot(source: Path) -> dict[str, list[tuple]]:
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
-        missing = set(TABLES) - existing
+        missing = set(TABLES[:3]) - existing
         if missing:
             raise RuntimeError(
                 "SQLite database is missing required tables: "
@@ -89,6 +89,9 @@ def read_sqlite_snapshot(source: Path) -> dict[str, list[tuple]]:
             )
 
         for table in TABLES:
+            if table not in existing:
+                snapshot[table] = []
+                continue
             columns = ", ".join(COLUMNS[table])
             snapshot[table] = [
                 tuple(row)

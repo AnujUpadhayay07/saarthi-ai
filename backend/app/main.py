@@ -1178,6 +1178,24 @@ def tutor_chat(
     authorization: str | None = Header(default=None),
 ):
     user = _authenticated_user(authorization)
+    with get_connection() as connection:
+        previous_turns = connection.execute(
+            """
+            SELECT question, answer
+            FROM tutor_history
+            WHERE user_id = ?
+            ORDER BY id DESC LIMIT 8
+            """,
+            (user["id"],),
+        ).fetchall()
+
+    conversation_messages = []
+    for turn in reversed(previous_turns):
+        conversation_messages.extend([
+            {"role": "user", "content": turn["question"]},
+            {"role": "assistant", "content": turn["answer"]},
+        ])
+
     if os.getenv("MOCK_AI", "true").lower() == "true":
         answer = (
             f"This is a development response for: {request.message}. "
@@ -1205,9 +1223,11 @@ def tutor_chat(
                             "Use simple language, accurate explanations and examples. "
                             "Break complex ideas into small steps. "
                             "If useful, include one short example and a quick recap. "
+                            "Use the conversation context to answer follow-up questions. "
                             "If a question is ambiguous, ask one short clarifying question."
                         ),
                     },
+                    *conversation_messages,
                     {"role": "user", "content": request.message},
                 ],
                 max_tokens=500,

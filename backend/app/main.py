@@ -687,6 +687,8 @@ def github_oauth_callback(
                                 if prior_link:
                                     raise ValueError("This account is already linked to another GitHub account.")
                             else:
+                                if state_row["intent"] == "login":
+                                    raise ValueError("No Saarthi account is linked to this GitHub identity yet. Please use Sign up with GitHub.")
                                 generated_password = secrets.token_urlsafe(48)
                                 cursor = connection.execute(
                                     "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?) RETURNING id",

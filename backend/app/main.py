@@ -364,6 +364,10 @@ class LoginRequest(BaseModel):
         return value
 
 
+class GithubCodeExchangeRequest(BaseModel):
+    code: str = Field(min_length=30, max_length=200)
+
+
 @app.get("/")
 def root():
     return {"status": "ok", "service": "Saarthi AI API", "docs": "/docs"}
@@ -498,6 +502,259 @@ def login(request: LoginRequest, http_request: APIRequest):
             "name": user["name"],
             "email": user["email"],
         },
+    }
+
+
+
+def _github_config():
+    client_id = os.getenv("GITHUB_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GITHUB_CLIENT_SECRET", "").strip()
+    redirect_uri = os.getenv("GITHUB_REDIRECT_URI", "").strip()
+    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if not all((client_id, client_secret, redirect_uri, frontend_url)):
+        raise HTTPException(
+            status_code=503,
+            detail="GitHub sign-in is not configured yet.",
+        )
+    if not redirect_uri.startswith("https://") and not redirect_uri.startswith("http://127.0.0.1"):
+        raise HTTPException(status_code=503, detail="GitHub callback URL must use HTTPS.")
+    if not frontend_url.startswith("https://") and not frontend_url.startswith("http://127.0.0.1") and not frontend_url.startswith("http://localhost"):
+        raise HTTPException(status_code=503, detail="Frontend URL must use HTTPS.")
+    return client_id, client_secret, redirect_uri, frontend_url
+
+
+def _github_json_request(url: str, *, method: str = "GET", data: bytes | None = None, headers: dict | None = None):
+    request_headers = {
+        "Accept": "application/json",
+        "User-Agent": "Saarthi-AI",
+    }
+    if headers:
+        request_headers.update(headers)
+    req = URLRequest(url, data=data, headers=request_headers, method=method)
+    with urlopen(req, timeout=12) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _github_frontend_redirect(frontend_url: str, *, error: str | None = None, code: str | None = None):
+    if code:
+        return RedirectResponse(f"{frontend_url}/auth/callback?{urlencode({'code': code})}", status_code=303)
+    params = {"oauth_error": error or "failed"}
+    return RedirectResponse(f"{frontend_url}/login?{urlencode(params)}", status_code=303)
+
+
+@app.get("/api/auth/github/start")
+def github_oauth_start(request: APIRequest):
+    client_id, _, redirect_uri, frontend_url = _github_config()
+    intent = request.query_params.get("mode", "login")
+    if intent not in {"login", "register"}:
+        raise HTTPException(status_code=400, detail="Invalid sign-in mode.")
+
+    state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode("ascii")).digest()
+    ).rstrip(b"=").decode("ascii")
+    state_hash = hashlib.sha256(state.encode("ascii")).hexdigest()
+    expires_at = int(time.time()) + 600
+
+    with get_connection() as connection:
+        connection.execute("DELETE FROM oauth_states WHERE expires_at <= ?", (int(time.time()),))
+        connection.execute("DELETE FROM oauth_login_codes WHERE expires_at <= ?", (int(time.time()),))
+        connection.execute(
+            "INSERT INTO oauth_states (state_hash, code_verifier, intent, expires_at) VALUES (?, ?, ?, ?)",
+            (state_hash, verifier, intent, expires_at),
+        )
+
+    params = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "scope": "read:user user:email",
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "allow_signup": "true",
+    }
+    response = RedirectResponse(
+        "https://github.com/login/oauth/authorize?" + urlencode(params),
+        status_code=302,
+    )
+    response.set_cookie(
+        key="saarthi_oauth_state",
+        value=state,
+        max_age=600,
+        httponly=True,
+        secure=redirect_uri.startswith("https://"),
+        samesite="lax",
+        path="/api/auth/github",
+    )
+    return response
+
+
+@app.get("/api/auth/github/callback")
+def github_oauth_callback(
+    request: APIRequest,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    _, client_secret, redirect_uri, frontend_url = _github_config()
+    response = None
+
+    if error:
+        response = _github_frontend_redirect(frontend_url, error="cancelled")
+    elif not code or not state:
+        response = _github_frontend_redirect(frontend_url, error="invalid_callback")
+    else:
+        cookie_state = request.cookies.get("saarthi_oauth_state", "")
+        if not cookie_state or not hmac.compare_digest(cookie_state, state):
+            response = _github_frontend_redirect(frontend_url, error="state_mismatch")
+        else:
+            state_hash = hashlib.sha256(state.encode("ascii")).hexdigest()
+            now = int(time.time())
+            with get_connection() as connection:
+                state_row = connection.execute(
+                    "DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING code_verifier, intent",
+                    (state_hash, now),
+                ).fetchone()
+
+            if not state_row:
+                response = _github_frontend_redirect(frontend_url, error="state_expired")
+            else:
+                try:
+                    token_payload = _github_json_request(
+                        "https://github.com/login/oauth/access_token",
+                        method="POST",
+                        data=urlencode({
+                            "client_id": os.getenv("GITHUB_CLIENT_ID", "").strip(),
+                            "client_secret": client_secret,
+                            "code": code,
+                            "redirect_uri": redirect_uri,
+                            "code_verifier": state_row["code_verifier"],
+                        }).encode("ascii"),
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    )
+                    github_token = token_payload.get("access_token")
+                    if not github_token:
+                        raise ValueError("GitHub did not return an access token.")
+
+                    auth_headers = {"Authorization": f"Bearer {github_token}"}
+                    profile = _github_json_request(
+                        "https://api.github.com/user", headers=auth_headers
+                    )
+                    emails = _github_json_request(
+                        "https://api.github.com/user/emails", headers=auth_headers
+                    )
+                    verified_email = next(
+                        (
+                            item.get("email", "").strip().lower()
+                            for item in emails
+                            if item.get("primary") and item.get("verified") and item.get("email")
+                        ),
+                        None,
+                    )
+                    github_id = profile.get("id")
+                    github_login = profile.get("login")
+                    if not isinstance(github_id, int) or not github_login or not verified_email:
+                        raise ValueError("A verified primary GitHub email is required.")
+
+                    display_name = (profile.get("name") or github_login).strip()[:80]
+                    avatar_url = profile.get("avatar_url")
+                    if avatar_url and not avatar_url.startswith("https://"):
+                        avatar_url = None
+
+                    with get_connection() as connection:
+                        linked = connection.execute(
+                            "SELECT user_id FROM github_accounts WHERE github_id = ?",
+                            (github_id,),
+                        ).fetchone()
+                        if linked:
+                            user_id = linked["user_id"]
+                            connection.execute(
+                                "UPDATE github_accounts SET github_login = ?, avatar_url = ? WHERE user_id = ?",
+                                (github_login, avatar_url, user_id),
+                            )
+                        else:
+                            existing = connection.execute(
+                                "SELECT id FROM users WHERE email = ?",
+                                (verified_email,),
+                            ).fetchone()
+                            if existing:
+                                user_id = existing["id"]
+                                prior_link = connection.execute(
+                                    "SELECT github_id FROM github_accounts WHERE user_id = ?",
+                                    (user_id,),
+                                ).fetchone()
+                                if prior_link:
+                                    raise ValueError("This account is already linked to another GitHub account.")
+                            else:
+                                generated_password = secrets.token_urlsafe(48)
+                                cursor = connection.execute(
+                                    "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?) RETURNING id",
+                                    (display_name, verified_email, hash_password(generated_password)),
+                                )
+                                user_id = cursor.fetchone()["id"]
+
+                            connection.execute(
+                                "INSERT INTO github_accounts (user_id, github_id, github_login, avatar_url) VALUES (?, ?, ?, ?)",
+                                (user_id, github_id, github_login, avatar_url),
+                            )
+
+                        login_code = secrets.token_urlsafe(32)
+                        login_code_hash = hashlib.sha256(login_code.encode("ascii")).hexdigest()
+                        connection.execute(
+                            "INSERT INTO oauth_login_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)",
+                            (login_code_hash, user_id, now + 120),
+                        )
+
+                    response = _github_frontend_redirect(frontend_url, code=login_code)
+                except Exception:
+                    response = _github_frontend_redirect(frontend_url, error="github_auth_failed")
+
+    response.delete_cookie(
+        key="saarthi_oauth_state",
+        path="/api/auth/github",
+        secure=redirect_uri.startswith("https://"),
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
+@app.post("/api/auth/github/exchange")
+def github_oauth_exchange(request: GithubCodeExchangeRequest):
+    code_hash = hashlib.sha256(request.code.encode("ascii")).hexdigest()
+    now = int(time.time())
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    expires_at = now + 7 * 24 * 60 * 60
+
+    with get_connection() as connection:
+        consumed = connection.execute(
+            "DELETE FROM oauth_login_codes WHERE code_hash = ? AND expires_at > ? RETURNING user_id",
+            (code_hash, now),
+        ).fetchone()
+        if not consumed:
+            raise HTTPException(status_code=400, detail="This sign-in link is invalid or has expired.")
+
+        user = connection.execute(
+            "SELECT id, name, email FROM users WHERE id = ?",
+            (consumed["user_id"],),
+        ).fetchone()
+        if not user:
+            raise HTTPException(status_code=400, detail="This sign-in could not be completed.")
+
+        connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        connection.execute(
+            "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+            (user["id"], token_hash, expires_at),
+        )
+
+    return {
+        "message": "GitHub sign-in successful.",
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": 7 * 24 * 60 * 60,
+        "user": {"id": user["id"], "name": user["name"], "email": user["email"]},
     }
 
 

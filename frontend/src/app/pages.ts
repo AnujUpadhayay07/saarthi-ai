@@ -152,6 +152,15 @@ export class LoginPage {
   loading = false;
   notice = '';
 
+  constructor() {
+    if (this.route.snapshot.queryParamMap.has('oauth_error')) {
+      this.notice = 'GitHub sign-in could not be completed. Please try again.';
+      this.router.navigate([], { queryParams: {}, replaceUrl: true });
+    }
+  }
+
+  private route = inject(ActivatedRoute);
+
   submit(): void {
     if (this.loading) return;
 

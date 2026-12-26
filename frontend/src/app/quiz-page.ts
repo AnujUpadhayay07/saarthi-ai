@@ -91,7 +91,7 @@ interface RecentQuiz {
               @if (submitted) { <div class="explanation"><strong>{{ results[i].correct ? 'Correct' : 'Not quite' }}.</strong> {{ results[i].explanation }}</div> }
             </article>
           }
-          @if (!submitted) { <button class="primary submit" type="button" [disabled]="submitting || answers.some(a => a === null)" (click)="submit()">{{ submitting ? 'Checking answers...' : 'Submit answers' }}</button> }
+          @if (!submitted) { <button class="primary submit" type="button" [disabled]="submitting || !allAnswered" (click)="submit()">{{ submitting ? 'Checking answers...' : 'Submit answers' }}</button> }
           @if (submitted) { <button class="primary submit" type="button" (click)="reset()">Create another quiz</button> }
         </section>
       }
@@ -125,6 +125,7 @@ export class QuizPage implements OnInit {
   ngOnInit(): void { this.loadRecent(); }
 
   get score(): number { return this.results.filter(item => item.correct).length; }
+  get allAnswered(): boolean { return this.answers.length === 5 && this.answers.every(answer => answer !== null); }
 
   generate(): void {
     if (this.generating || this.topic.trim().length < 2) return;

@@ -323,6 +323,58 @@ def initialize_database():
     with get_connection() as connection:
         for statement in statements:
             connection.execute(statement)
+        if use_postgres:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS quiz_details (
+                    quiz_id BIGINT PRIMARY KEY REFERENCES quizzes(id) ON DELETE CASCADE,
+                    audience TEXT NOT NULL,
+                    grade_level TEXT NOT NULL DEFAULT '',
+                    exam TEXT NOT NULL DEFAULT '',
+                    subject TEXT NOT NULL,
+                    difficulty TEXT NOT NULL,
+                    question_count INTEGER NOT NULL,
+                    duration_seconds INTEGER NOT NULL,
+                    marks_correct INTEGER NOT NULL,
+                    marks_incorrect INTEGER NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS quiz_attempt_details (
+                    attempt_id BIGINT PRIMARY KEY REFERENCES quiz_attempts(id) ON DELETE CASCADE,
+                    elapsed_seconds INTEGER NOT NULL,
+                    attempted_count INTEGER NOT NULL,
+                    correct_count INTEGER NOT NULL,
+                    wrong_count INTEGER NOT NULL,
+                    unanswered_count INTEGER NOT NULL,
+                    awarded_score INTEGER NOT NULL
+                )
+            """)
+        else:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS quiz_details (
+                    quiz_id INTEGER PRIMARY KEY REFERENCES quizzes(id) ON DELETE CASCADE,
+                    audience TEXT NOT NULL,
+                    grade_level TEXT NOT NULL DEFAULT '',
+                    exam TEXT NOT NULL DEFAULT '',
+                    subject TEXT NOT NULL,
+                    difficulty TEXT NOT NULL,
+                    question_count INTEGER NOT NULL,
+                    duration_seconds INTEGER NOT NULL,
+                    marks_correct INTEGER NOT NULL,
+                    marks_incorrect INTEGER NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS quiz_attempt_details (
+                    attempt_id INTEGER PRIMARY KEY REFERENCES quiz_attempts(id) ON DELETE CASCADE,
+                    elapsed_seconds INTEGER NOT NULL,
+                    attempted_count INTEGER NOT NULL,
+                    correct_count INTEGER NOT NULL,
+                    wrong_count INTEGER NOT NULL,
+                    unanswered_count INTEGER NOT NULL,
+                    awarded_score INTEGER NOT NULL
+                )
+            """)
 
 
 initialize_database()
@@ -451,8 +503,14 @@ class LearningSessionRequest(BaseModel):
 
 class QuizGenerateRequest(BaseModel):
     topic: str = Field(min_length=2, max_length=100)
+    audience: str = "school"
+    grade_level: str = ""
+    exam: str = ""
+    subject: str = Field(default="General", min_length=2, max_length=80)
     language: str = "English"
     difficulty: str = "medium"
+    question_count: int = Field(default=10, ge=10, le=50)
+    duration_minutes: int = Field(default=10, ge=1, le=180)
 
     @field_validator("topic")
     @classmethod
@@ -469,6 +527,13 @@ class QuizGenerateRequest(BaseModel):
             raise ValueError("Unsupported quiz language.")
         return value
 
+    @field_validator("audience")
+    @classmethod
+    def valid_audience(cls, value):
+        if value not in {"school", "college", "competitive", "skills"}:
+            raise ValueError("Choose school, college, competitive or skills.")
+        return value
+
     @field_validator("difficulty")
     @classmethod
     def valid_difficulty(cls, value):
@@ -476,14 +541,28 @@ class QuizGenerateRequest(BaseModel):
             raise ValueError("Choose easy, medium or hard difficulty.")
         return value
 
+    @field_validator("subject")
+    @classmethod
+    def clean_subject(cls, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Choose a subject.")
+        return value
+
+    @field_validator("exam")
+    @classmethod
+    def clean_exam(cls, value):
+        return value.strip()[:80]
+
 
 class QuizSubmitRequest(BaseModel):
-    answers: list[int] = Field(min_length=5, max_length=5)
+    answers: list[int | None] = Field(min_length=10, max_length=50)
+    elapsed_seconds: int = Field(ge=0, le=10800)
 
     @field_validator("answers")
     @classmethod
     def valid_answers(cls, value):
-        if any(answer not in range(4) for answer in value):
+        if any(answer is not None and answer not in range(4) for answer in value):
             raise ValueError("Each answer must be an option from 0 to 3.")
         return value
 
@@ -1302,9 +1381,9 @@ def log_learning_session(
     return {"session": dict(session)}
 
 
-def _validate_quiz_questions(questions):
-    if not isinstance(questions, list) or len(questions) != 5:
-        raise ValueError("A quiz must contain exactly five questions.")
+def _validate_quiz_questions(questions, expected_count=10):
+    if not isinstance(questions, list) or len(questions) != expected_count:
+        raise ValueError(f"A quiz must contain exactly {expected_count} questions.")
     cleaned = []
     for item in questions:
         if not isinstance(item, dict):
@@ -1395,6 +1474,7 @@ def generate_quiz(
                 "explanation": "A quiz is most useful when you review the reasoning and practise weak areas.",
             },
         ]
+        questions = (questions * ((request.question_count + len(questions) - 1) // len(questions)))[:request.question_count]
     else:
         api_key = os.getenv("SARVAM_API_KEY", "").strip()
         if not api_key:
@@ -1407,20 +1487,25 @@ def generate_quiz(
                     {
                         "role": "system",
                         "content": (
-                            "Create exactly five educational multiple-choice questions. "
+                            f"Create exactly {request.question_count} educational multiple-choice questions. "
                             "Return only valid JSON, no markdown, with this exact shape: "
                             '{"questions":[{"question":"...","options":["A","B","C","D"],'
                             '"correct_index":0,"explanation":"..."}]}. '
                             "Each question must have four distinct options, exactly one correct answer, "
                             "a correct_index from 0 to 3, and a concise factual explanation. "
-                            "Avoid ambiguous questions and unsupported facts."
+                            "Avoid ambiguous questions and unsupported facts. Match the selected learner level, "
+                            "subject, exam pattern and difficulty. Do not invent official syllabus claims."
                         ),
                     },
                     {
                         "role": "user",
                         "content": (
+                            f"Audience: {request.audience}. Grade/Class: {request.grade_level or 'Not specified'}. "
+                            f"Exam: {request.exam or 'General practice'}. Subject: {request.subject}. "
                             f"Topic: {request.topic}. Difficulty: {request.difficulty}. "
-                            f"Language: {request.language}. Create age-neutral educational questions."
+                            f"Question count: {request.question_count}. Language: {request.language}. "
+                            "Create level-appropriate questions that resemble the selected exam's style."
+
                         ),
                     },
                 ],
@@ -1433,14 +1518,14 @@ def generate_quiz(
                     raw = raw.lstrip()[4:]
                 raw = raw.rsplit("```", 1)[0].strip()
             payload = json.loads(raw)
-            questions = _validate_quiz_questions(payload.get("questions"))
+            questions = _validate_quiz_questions(payload.get("questions"), request.question_count)
         except HTTPException:
             raise
         except Exception:
             raise HTTPException(status_code=502, detail="Could not create a valid quiz. Please try again.")
 
     try:
-        questions = _validate_quiz_questions(questions)
+        questions = _validate_quiz_questions(questions, request.question_count)
     except ValueError:
         raise HTTPException(status_code=502, detail="Quiz generation returned an invalid question set.")
 
@@ -1453,6 +1538,24 @@ def generate_quiz(
             (user["id"], request.topic.strip(), request.language, json.dumps(questions, ensure_ascii=False)),
         )
         quiz = dict(cursor.fetchone())
+        exam_key = request.exam.strip().lower()
+        if exam_key in {"cuet", "cuet ug", "cuet-ug"}:
+            marks_correct, marks_incorrect = 5, -1
+        elif exam_key in {"jee mains", "jee main", "neet"}:
+            marks_correct, marks_incorrect = 4, -1
+        else:
+            marks_correct, marks_incorrect = 1, 0
+        connection.execute(
+            """
+            INSERT INTO quiz_details
+            (quiz_id, audience, grade_level, exam, subject, difficulty,
+             question_count, duration_seconds, marks_correct, marks_incorrect)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (quiz["id"], request.audience, request.grade_level, request.exam,
+             request.subject, request.difficulty, request.question_count,
+             request.duration_minutes * 60, marks_correct, marks_incorrect),
+        )
 
     return {
         "quiz": quiz,
@@ -1461,6 +1564,11 @@ def generate_quiz(
             for item in questions
         ],
         "mode": "mock" if os.getenv("MOCK_QUIZ", "true").lower() == "true" else "sarvam",
+        "settings": {
+            "duration_seconds": request.duration_minutes * 60,
+            "marks_correct": marks_correct,
+            "marks_incorrect": marks_incorrect,
+        },
     }
 
 
@@ -1473,7 +1581,11 @@ def submit_quiz(
     user = _authenticated_user(authorization)
     with get_connection() as connection:
         quiz = connection.execute(
-            "SELECT id, questions_json FROM quizzes WHERE id = ? AND user_id = ?",
+            """
+            SELECT q.id, q.questions_json, d.duration_seconds, d.marks_correct, d.marks_incorrect
+            FROM quizzes q JOIN quiz_details d ON d.quiz_id = q.id
+            WHERE q.id = ? AND q.user_id = ?
+            """,
             (quiz_id, user["id"]),
         ).fetchone()
         if not quiz:
@@ -1485,10 +1597,21 @@ def submit_quiz(
         if previous:
             raise HTTPException(status_code=409, detail="This quiz has already been submitted.")
         questions = json.loads(quiz["questions_json"])
-        score = sum(
+        if len(request.answers) != len(questions):
+            raise HTTPException(status_code=422, detail="Answer count does not match this quiz.")
+        if request.elapsed_seconds > int(quiz["duration_seconds"]) + 15:
+            raise HTTPException(status_code=422, detail="The quiz time limit has expired.")
+        correct_count = sum(
             1 for index, answer in enumerate(request.answers)
-            if answer == questions[index]["correct_index"]
+            if answer is not None and answer == questions[index]["correct_index"]
         )
+        wrong_count = sum(
+            1 for index, answer in enumerate(request.answers)
+            if answer is not None and answer != questions[index]["correct_index"]
+        )
+        unanswered_count = len(questions) - correct_count - wrong_count
+        attempted_count = correct_count + wrong_count
+        score = correct_count * int(quiz["marks_correct"]) + wrong_count * int(quiz["marks_incorrect"])
         cursor = connection.execute(
             """
             INSERT INTO quiz_attempts (quiz_id, user_id, answers_json, score, total)
@@ -1497,6 +1620,16 @@ def submit_quiz(
             (quiz_id, user["id"], json.dumps(request.answers), score, len(questions)),
         )
         attempt = dict(cursor.fetchone())
+        connection.execute(
+            """
+            INSERT INTO quiz_attempt_details
+            (attempt_id, elapsed_seconds, attempted_count, correct_count, wrong_count,
+             unanswered_count, awarded_score)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (attempt["id"], request.elapsed_seconds, attempted_count, correct_count,
+             wrong_count, unanswered_count, score),
+        )
 
     return {
         "attempt": attempt,
@@ -1511,6 +1644,18 @@ def submit_quiz(
             }
             for index, item in enumerate(questions)
         ],
+        "summary": {
+            "correct": correct_count,
+            "wrong": wrong_count,
+            "unanswered": unanswered_count,
+            "attempted": attempted_count,
+            "score": score,
+            "max_score": len(questions) * int(quiz["marks_correct"]),
+            "elapsed_seconds": request.elapsed_seconds,
+            "duration_seconds": int(quiz["duration_seconds"]),
+            "marks_correct": int(quiz["marks_correct"]),
+            "marks_incorrect": int(quiz["marks_incorrect"]),
+        },
     }
 
 
@@ -1521,11 +1666,16 @@ def recent_quizzes(authorization: str | None = Header(default=None)):
         rows = connection.execute(
             """
             SELECT q.id, q.topic, q.language, q.created_at,
-                   a.score, a.total, a.created_at AS attempted_at
+                   a.score, a.total, a.created_at AS attempted_at,
+                   d.audience, d.grade_level, d.exam, d.subject, d.difficulty,
+                   d.question_count, d.duration_seconds,
+                   ad.elapsed_seconds, ad.correct_count, ad.wrong_count, ad.unanswered_count
             FROM quizzes q
+            JOIN quiz_details d ON d.quiz_id = q.id
             LEFT JOIN quiz_attempts a ON a.quiz_id = q.id AND a.user_id = q.user_id
+            LEFT JOIN quiz_attempt_details ad ON ad.attempt_id = a.id
             WHERE q.user_id = ?
-            ORDER BY q.id DESC LIMIT 10
+            ORDER BY q.id DESC LIMIT 20
             """,
             (user["id"],),
         ).fetchall()

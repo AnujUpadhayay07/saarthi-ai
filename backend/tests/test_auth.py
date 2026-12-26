@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_BACKEND_DIR))
 
-_TEST_DIR = Path(tempfile.mkdtemp(prefix="seekho_auth_tests_"))
+_TEST_DIR = Path(tempfile.mkdtemp(prefix="saarthi_auth_tests_"))
 os.environ["DATABASE_PATH"] = str(_TEST_DIR / "test.db")
 os.environ["MOCK_AI"] = "true"
 

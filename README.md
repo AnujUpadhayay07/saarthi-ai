@@ -106,4 +106,4 @@ All learning and tutor endpoints require the Saarthi session token in the `Autho
 - `POST /api/tutor/voice/transcribe` — transcribe a short raw audio upload with Saaras v4 (authenticated; WebM/WAV/MP3 and other supported formats; 10 MB upload cap).
 - `POST /api/tutor/voice/speak` — generate MP3 speech from tutor text with Bulbul (authenticated; maximum 2,500 characters).
 
-The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. The tutor API rejects unauthenticated requests and enforces a per-account limit of 20 requests per hour to protect API credits.
+The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. Tutor and voice APIs reject unauthenticated requests and share a per-account limit of 20 Sarvam operations per hour to protect API credits.

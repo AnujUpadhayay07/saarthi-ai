@@ -320,9 +320,11 @@ def test_login_rate_limit_blocks_after_five_failed_attempts(monkeypatch, tmp_pat
 
 
 
-def test_github_oauth_start_sets_http_only_state_cookie_and_pkce(monkeypatch):
+def test_github_oauth_start_sets_http_only_state_cookie_and_pkce(monkeypatch, tmp_path):
     from urllib.parse import parse_qs, urlparse
 
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "github_oauth_start.db")
+    main.initialize_database()
     monkeypatch.setenv("GITHUB_CLIENT_ID", "test-client-id")
     monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv(

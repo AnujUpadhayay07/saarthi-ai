@@ -151,4 +151,4 @@ def test_insert_snapshot_includes_learning_records():
     assert any("INSERT INTO learning_sessions" in query for query in sql)
     assert any("INSERT INTO tutor_history" in query for query in sql)
     assert any("INSERT INTO tutor_rate_limits" in query for query in sql)
-    assert len(sequences) == 3
+    assert len(sequences) == 4

@@ -16,7 +16,10 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-TABLES = ("users", "sessions", "password_reset_otps", "login_rate_limits", "github_accounts")
+TABLES = (
+    "users", "sessions", "password_reset_otps", "login_rate_limits",
+    "github_accounts", "learning_sessions", "tutor_history",
+)
 COLUMNS = {
     "users": ("id", "name", "email", "password_hash", "created_at"),
     "sessions": ("id", "user_id", "token_hash", "expires_at", "created_at"),
@@ -26,6 +29,8 @@ COLUMNS = {
     ),
     "login_rate_limits": ("key_hash", "attempts", "window_started_at", "locked_until"),
     "github_accounts": ("user_id", "github_id", "github_login", "avatar_url", "created_at"),
+    "learning_sessions": ("id", "user_id", "minutes", "topic", "created_at"),
+    "tutor_history": ("id", "user_id", "question", "answer", "language", "mode", "created_at"),
 }
 SCHEMA = (
     """
@@ -72,6 +77,26 @@ SCHEMA = (
         github_id BIGINT NOT NULL UNIQUE,
         github_login TEXT NOT NULL,
         avatar_url TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS learning_sessions (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        minutes INTEGER NOT NULL CHECK (minutes BETWEEN 1 AND 180),
+        topic TEXT NOT NULL DEFAULT 'General learning',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tutor_history (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        language TEXT NOT NULL,
+        mode TEXT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
     """,
@@ -135,7 +160,7 @@ def insert_snapshot(connection, snapshot: dict[str, list[tuple]]) -> None:
                     rows,
                 )
 
-    for table in ("users", "sessions"):
+    for table in ("users", "sessions", "learning_sessions", "tutor_history"):
         connection.execute(
             f"""
             SELECT setval(

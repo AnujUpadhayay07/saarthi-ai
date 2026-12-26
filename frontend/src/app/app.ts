@@ -47,7 +47,7 @@ export class App implements OnDestroy {
   }
 
   get isAuth(): boolean {
-    return ['/login', '/signup', '/forgot-password'].includes(this.router.url);
+    return ['/login', '/signup', '/forgot-password', '/auth/callback'].includes(this.router.url);
   }
 
   toggleTheme(): void {

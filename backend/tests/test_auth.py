@@ -317,3 +317,177 @@ def test_login_rate_limit_blocks_after_five_failed_attempts(monkeypatch, tmp_pat
             json={"email": email, "password": "LimitPass@123"},
         )
         assert response.status_code == 429
+
+
+
+def test_github_oauth_start_sets_http_only_state_cookie_and_pkce(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv(
+        "GITHUB_REDIRECT_URI",
+        "http://127.0.0.1:8000/api/auth/github/callback",
+    )
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:4200")
+
+    with TestClient(main.app) as client:
+        response = client.get(
+            "/api/auth/github/start?mode=register",
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 302
+    location = urlparse(response.headers["location"])
+    params = parse_qs(location.query)
+    assert location.netloc == "github.com"
+    assert params["client_id"] == ["test-client-id"]
+    assert params["code_challenge_method"] == ["S256"]
+    assert len(params["code_challenge"][0]) == 43
+    assert len(params["state"][0]) >= 40
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    assert "samesite=lax" in cookie
+    assert "path=/api/auth/github" in cookie
+
+
+def test_github_oauth_callback_and_exchange_create_one_time_saarthi_session(monkeypatch, tmp_path):
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "github_oauth.db")
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv(
+        "GITHUB_REDIRECT_URI",
+        "http://127.0.0.1:8000/api/auth/github/callback",
+    )
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:4200")
+    main.initialize_database()
+
+    state = "test-state-value-with-sufficient-entropy-123456"
+    verifier = "test-pkce-verifier-value"
+    state_hash = main.hashlib.sha256(state.encode("ascii")).hexdigest()
+    with main.get_connection() as connection:
+        connection.execute(
+            "INSERT INTO oauth_states (state_hash, code_verifier, intent, expires_at) VALUES (?, ?, ?, ?)",
+            (state_hash, verifier, "register", int(main.time.time()) + 600),
+        )
+
+    calls = []
+
+    def fake_github_request(url, *, method="GET", data=None, headers=None):
+        calls.append((url, method, data, headers))
+        if "access_token" in url:
+            from urllib.parse import parse_qs
+            token_request = parse_qs(data.decode("ascii"))
+            assert token_request["code_verifier"] == [verifier]
+            return {"access_token": "github-temporary-token"}
+        if url.endswith("/user"):
+            assert headers["Authorization"] == "Bearer github-temporary-token"
+            return {
+                "id": 987654,
+                "login": "saarthi-test",
+                "name": "Saarthi Test",
+                "avatar_url": "https://avatars.githubusercontent.com/u/987654",
+            }
+        if url.endswith("/user/emails"):
+            return [{
+                "email": "github.test@example.com",
+                "primary": True,
+                "verified": True,
+            }]
+        raise AssertionError(f"Unexpected GitHub endpoint: {url}")
+
+    monkeypatch.setattr(main, "_github_json_request", fake_github_request)
+
+    with TestClient(main.app) as client:
+        client.cookies.set(
+            "saarthi_oauth_state",
+            state,
+            path="/api/auth/github",
+        )
+        callback = client.get(
+            "/api/auth/github/callback",
+            params={"code": "github-one-time-code", "state": state},
+            follow_redirects=False,
+        )
+        assert callback.status_code == 303
+        callback_url = urlparse(callback.headers["location"])
+        assert callback_url.path == "/auth/callback"
+        exchange_code = parse_qs(callback_url.query)["code"][0]
+        assert "github-temporary-token" not in callback.headers["location"]
+
+        exchange = client.post(
+            "/api/auth/github/exchange",
+            json={"code": exchange_code},
+        )
+        assert exchange.status_code == 200
+        payload = exchange.json()
+        assert payload["user"]["email"] == "github.test@example.com"
+        assert "github-temporary-token" not in exchange.text
+
+        replay = client.post(
+            "/api/auth/github/exchange",
+            json={"code": exchange_code},
+        )
+        assert replay.status_code == 400
+
+        current_user = client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {payload['access_token']}"},
+        )
+        assert current_user.status_code == 200
+        assert current_user.json()["email"] == "github.test@example.com"
+
+    with main.get_connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM github_accounts").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM oauth_states").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM oauth_login_codes").fetchone()[0] == 0
+
+
+def test_github_login_intent_does_not_register_unknown_user(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "github_login_only.db")
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv(
+        "GITHUB_REDIRECT_URI",
+        "http://127.0.0.1:8000/api/auth/github/callback",
+    )
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:4200")
+    main.initialize_database()
+
+    state = "login-intent-state-value-with-enough-entropy-123"
+    state_hash = main.hashlib.sha256(state.encode("ascii")).hexdigest()
+    with main.get_connection() as connection:
+        connection.execute(
+            "INSERT INTO oauth_states (state_hash, code_verifier, intent, expires_at) VALUES (?, ?, ?, ?)",
+            (state_hash, "pkce-verifier", "login", int(main.time.time()) + 600),
+        )
+
+    def fake_github_request(url, *, method="GET", data=None, headers=None):
+        if "access_token" in url:
+            return {"access_token": "temporary-token"}
+        if url.endswith("/user"):
+            return {"id": 987655, "login": "unknown-user", "name": "Unknown User"}
+        return [{
+            "email": "unknown.github@example.com",
+            "primary": True,
+            "verified": True,
+        }]
+
+    monkeypatch.setattr(main, "_github_json_request", fake_github_request)
+
+    with TestClient(main.app) as client:
+        client.cookies.set("saarthi_oauth_state", state, path="/api/auth/github")
+        response = client.get(
+            "/api/auth/github/callback",
+            params={"code": "github-code", "state": state},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert "oauth_error=github_auth_failed" in response.headers["location"]
+
+    with main.get_connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM github_accounts").fetchone()[0] == 0

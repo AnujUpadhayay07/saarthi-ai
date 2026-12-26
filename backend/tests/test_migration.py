@@ -86,6 +86,7 @@ def test_insert_snapshot_uses_psycopg_cursor_executemany():
         "users": [(1, "User", "user@example.com", "hash", "2026-12-26 10:00:00")],
         "sessions": [(2, 1, "token-hash", 2000000000, "2026-12-26 10:01:00")],
         "password_reset_otps": [],
+        "login_rate_limits": [],
     }
 
     insert_snapshot(FakeConnection(), snapshot)

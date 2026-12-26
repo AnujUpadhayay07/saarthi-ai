@@ -13,7 +13,7 @@ import smtplib
 from contextlib import contextmanager
 from email.message import EmailMessage
 from urllib.request import Request as URLRequest, urlopen
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -367,6 +367,13 @@ class LoginRequest(BaseModel):
 class GithubCodeExchangeRequest(BaseModel):
     code: str = Field(min_length=30, max_length=200)
 
+    @field_validator("code")
+    @classmethod
+    def validate_exchange_code(cls, value):
+        if not value.isascii() or not re.fullmatch(r"[A-Za-z0-9_-]{30,200}", value):
+            raise ValueError("Invalid sign-in code.")
+        return value
+
 
 @app.get("/")
 def root():
@@ -516,10 +523,19 @@ def _github_config():
             status_code=503,
             detail="GitHub sign-in is not configured yet.",
         )
-    if not redirect_uri.startswith("https://") and not redirect_uri.startswith("http://127.0.0.1"):
+    callback_parts = urlsplit(redirect_uri)
+    frontend_parts = urlsplit(frontend_url)
+    local_hosts = {"localhost", "127.0.0.1"}
+    callback_is_local = callback_parts.scheme == "http" and callback_parts.hostname in local_hosts
+    frontend_is_local = frontend_parts.scheme == "http" and frontend_parts.hostname in local_hosts
+    if not (callback_parts.scheme == "https" or callback_is_local):
         raise HTTPException(status_code=503, detail="GitHub callback URL must use HTTPS.")
-    if not frontend_url.startswith("https://") and not frontend_url.startswith("http://127.0.0.1") and not frontend_url.startswith("http://localhost"):
+    if callback_parts.path != "/api/auth/github/callback" or callback_parts.query or callback_parts.fragment:
+        raise HTTPException(status_code=503, detail="GitHub callback URL path is invalid.")
+    if not (frontend_parts.scheme == "https" or frontend_is_local):
         raise HTTPException(status_code=503, detail="Frontend URL must use HTTPS.")
+    if frontend_parts.path not in {"", "/"} or frontend_parts.query or frontend_parts.fragment:
+        raise HTTPException(status_code=503, detail="FRONTEND_URL must be an origin without a path.")
     return client_id, client_secret, redirect_uri, frontend_url
 
 
@@ -602,7 +618,11 @@ def github_oauth_callback(
 
     if error:
         response = _github_frontend_redirect(frontend_url, error="cancelled")
-    elif not code or not state:
+    elif (
+        not code or not state
+        or not code.isascii() or not state.isascii()
+        or len(code) > 256 or len(state) > 256
+    ):
         response = _github_frontend_redirect(frontend_url, error="invalid_callback")
     else:
         cookie_state = request.cookies.get("saarthi_oauth_state", "")
@@ -712,6 +732,8 @@ def github_oauth_callback(
                 except Exception:
                     response = _github_frontend_redirect(frontend_url, error="github_auth_failed")
 
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
     response.delete_cookie(
         key="saarthi_oauth_state",
         path="/api/auth/github",

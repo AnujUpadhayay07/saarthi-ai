@@ -10,11 +10,11 @@ Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year 
 - Sarvam 105B chat integration (development mock mode is enabled by default)
 - Saaras v4 speech-to-text for short voice questions
 - Bulbul text-to-speech with spoken tutor answers
-- Microphone recording and audio playback in the Angular tutor
+- Mayura conversational translation for tutor explanations
+- Microphone recording, audio playback and answer translation in the Angular tutor
 - Multilingual tutor responses for supported language prompts
 
 ## Next planned features
-- Mayura / Sarvam Translate for additional translation workflows
 - Interactive quizzes and structured revision
 
 ## Sarvam product integration status
@@ -24,7 +24,7 @@ Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year 
 | Sarvam 105B | Multilingual AI tutor and contextual follow-up answers | Integrated; real API calls remain opt-in |
 | Saaras v4 | Speech-to-text for short spoken questions | Implemented; real API calls opt-in |
 | Bulbul v3 | Text-to-speech for spoken tutor answers | Implemented; real API calls opt-in |
-| Mayura / Sarvam Translate | Translation of learning explanations | Planned |
+| Mayura v1 | Conversational translation of tutor explanations | Implemented; real API calls opt-in |
 
 Do not mark a product as used in the hackathon submission until its corresponding integration is implemented and tested. The development mock mode is not counted as a live Sarvam API integration.
 
@@ -38,7 +38,7 @@ Do not mark a product as used in the hackathon submission until its correspondin
 2. Create a Python virtual environment.
 3. Install dependencies.
 4. Copy `.env.example` to `.env` and add your configuration.
-5. Keep `MOCK_AI=true` and `MOCK_VOICE=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B; set `MOCK_VOICE=false` separately to enable Saaras and Bulbul.
+5. Keep `MOCK_AI=true`, `MOCK_VOICE=true` and `MOCK_TRANSLATION=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B; set `MOCK_VOICE=false` separately to enable Saaras and Bulbul.
 
 Never commit API keys or `.env` files.
 
@@ -106,5 +106,6 @@ All learning and tutor endpoints require the Saarthi session token in the `Autho
 - `POST /api/tutor/chat` — generate a tutor answer and save it to that account's private history.
 - `POST /api/tutor/voice/transcribe` — transcribe a short raw audio upload with Saaras v4 (authenticated; WebM/WAV/MP3 and other supported formats; 10 MB upload cap).
 - `POST /api/tutor/voice/speak` — generate MP3 speech from tutor text with Bulbul (authenticated; maximum 2,500 characters).
+- `POST /api/tutor/translate` — translate tutor explanations with Mayura v1 into the selected Indian language (authenticated; up to 2,500 characters, internally chunked to the 1,000-character Mayura limit).
 
 The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. Tutor and voice APIs reject unauthenticated requests and share a per-account limit of 20 Sarvam operations per hour to protect API credits.

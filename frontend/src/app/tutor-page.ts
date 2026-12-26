@@ -1,0 +1,158 @@
+import { Component, OnInit, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { FormsModule } from '@angular/forms';
+import { RouterLink, ActivatedRoute } from '@angular/router';
+import { API_BASE_URL } from './api';
+
+interface TutorHistoryItem {
+  id: number;
+  question: string;
+  answer: string;
+  language: string;
+  mode: string;
+  created_at: string;
+}
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  mode?: string;
+}
+
+@Component({
+  standalone: true,
+  imports: [FormsModule, RouterLink],
+  styles: [`
+    .tutor-wrap{width:min(920px,calc(100% - 48px));margin:0 auto;padding:36px 0 80px}
+    .tutor-intro{margin-bottom:22px}
+    .back{display:inline-flex;margin-bottom:20px;color:var(--muted);font-size:12px;text-decoration:none}
+    .tutor-intro h1{margin:8px 0;font-size:clamp(31px,4vw,44px)}
+    .tutor-intro p{margin:0;font-size:13px}
+    .chat-shell{border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow:hidden;box-shadow:var(--shadow)}
+    .chat-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 19px;border-bottom:1px solid var(--border)}
+    .tutor-brand{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:750}
+    .tutor-mark{display:grid;place-items:center;width:31px;height:31px;border-radius:9px;background:var(--brand);color:#fff;font-weight:800}
+    .tutor-status{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:10px}
+    .tutor-status span{width:6px;height:6px;border-radius:50%;background:#45a477}
+    .messages{display:flex;flex-direction:column;gap:18px;min-height:390px;max-height:590px;overflow:auto;padding:24px 22px;background:var(--bg)}
+    .message{display:flex;align-items:flex-start;gap:10px;max-width:88%}
+    .message.user{align-self:flex-end;flex-direction:row-reverse}
+    .avatar{display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:9px;background:var(--brand);color:#fff;font-size:11px;font-weight:800}
+    .user .avatar{background:var(--surface-soft);color:var(--text)}
+    .bubble{padding:12px 14px;border:1px solid var(--border);border-radius:3px 12px 12px 12px;background:var(--surface);color:var(--text);font-size:13px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
+    .user .bubble{border-radius:12px 3px 12px 12px;background:var(--brand-soft)}
+    .message-meta{display:block;margin-top:7px;color:var(--muted);font-size:9px}
+    .welcome-message{color:var(--muted);font-size:12px;line-height:1.8}
+    .error{margin:0;padding:12px 18px;background:color-mix(in srgb,var(--danger) 7%,var(--surface));color:var(--danger);font-size:12px}
+    .typing{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:11px}
+    .typing-dots{display:flex;gap:3px}.typing-dots i{width:5px;height:5px;border-radius:50%;background:var(--brand);animation:typing 1s infinite alternate}.typing-dots i:nth-child(2){animation-delay:.2s}.typing-dots i:nth-child(3){animation-delay:.4s}
+    @keyframes typing{to{opacity:.25;transform:translateY(-3px)}}
+    .composer{padding:15px;border-top:1px solid var(--border);background:var(--surface)}
+    .composer textarea{display:block;width:100%;min-height:72px;max-height:160px;resize:vertical;padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text);font-size:13px;line-height:1.6}
+    .composer-bottom{display:flex;align-items:center;gap:12px;margin-top:11px}
+    .composer-bottom label{color:var(--muted);font-size:10px}
+    .composer-bottom select{padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:11px}
+    .counter{margin-left:auto;color:var(--muted);font-size:10px}
+    .send{min-height:38px;padding:0 15px;font-size:11px}
+    .send:disabled{opacity:.5;cursor:not-allowed}
+    .below-note{margin:12px 2px;color:var(--muted);font-size:10px}
+    @media(max-width:560px){.tutor-wrap{width:calc(100% - 28px);padding-top:25px}.messages{padding:17px 12px;min-height:350px}.message{max-width:96%}.composer-bottom{flex-wrap:wrap}.counter{margin-left:auto}}
+  `],
+  template: `
+    <section class="tutor-wrap">
+      <header class="tutor-intro">
+        <a routerLink="/learn" class="back">&#8592; Back to dashboard</a>
+        <span class="eyebrow">YOUR PERSONAL LEARNING COMPANION</span>
+        <h1>What are you curious about?</h1>
+        <p>Ask a question. We'll work through it one clear step at a time.</p>
+      </header>
+
+      <section class="chat-shell" aria-label="Saarthi AI Tutor">
+        <div class="chat-head">
+          <div class="tutor-brand"><span class="tutor-mark">S</span><span>Saarthi AI Tutor</span></div>
+          <span class="tutor-status"><span></span> Learning mode</span>
+        </div>
+        <div class="messages" #messageList>
+          @if (!messages.length) {
+            <p class="welcome-message">Namaste! I'm your learning companion. You can ask me to explain a concept, solve a problem or compare two ideas. What shall we learn?</p>
+          }
+          @for (message of messages; track $index) {
+            <article class="message" [class.user]="message.role === 'user'">
+              <span class="avatar">{{ message.role === 'user' ? 'You' : 'S' }}</span>
+              <div class="bubble">{{ message.content }}@if (message.mode) { <small class="message-meta">{{ message.mode === 'sarvam' ? 'Sarvam AI · 105B' : 'Development preview' }}</small> }</div>
+            </article>
+          }
+          @if (loading) {
+            <div class="typing"><span class="avatar">S</span><span class="typing-dots"><i></i><i></i><i></i></span> Thinking through your question...</div>
+          }
+        </div>
+        @if (error) { <p class="error" role="alert">{{ error }}</p> }
+        <form class="composer" (ngSubmit)="send()">
+          <label for="tutor-question" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">Your question</label>
+          <textarea id="tutor-question" name="question" [(ngModel)]="question" rows="2" maxlength="2000" placeholder="Ask anything you want to understand..." (keydown.enter)="onEnter($event)"></textarea>
+          <div class="composer-bottom">
+            <label for="tutor-language">Answer in</label>
+            <select id="tutor-language" name="language" [(ngModel)]="language">
+              <option>English</option><option>Hindi</option><option>Bengali</option><option>Tamil</option><option>Telugu</option><option>Marathi</option>
+            </select>
+            <span class="counter">{{ question.length }}/2000</span>
+            <button class="button send" type="submit" [disabled]="loading || question.trim().length < 2">{{ loading ? 'Thinking...' : 'Ask Saarthi &#8594;' }}</button>
+          </div>
+        </form>
+      </section>
+      <p class="below-note">Your recent questions are saved to your Saarthi AI account. Voice input and spoken answers will follow with Saaras and Bulbul.</p>
+    </section>
+  `
+})
+export class TutorPage implements OnInit {
+  private http = inject(HttpClient);
+  private route = inject(ActivatedRoute);
+  private readonly token = sessionStorage.getItem('saarthi_access_token') ?? '';
+  messages: ChatMessage[] = [];
+  question = '';
+  language = 'English';
+  loading = false;
+  error = '';
+
+  ngOnInit(): void {
+    const topic = this.route.snapshot.queryParamMap.get('topic');
+    if (topic) this.question = `Help me start learning ${topic}. Give me a simple introduction and one example.`;
+    this.http.get<{items: TutorHistoryItem[]}>(`${API_BASE_URL}/api/tutor/history`, {
+      headers: { Authorization: `Bearer ${this.token}` }
+    }).subscribe({
+      next: result => {
+        this.messages = (result.items ?? []).slice().reverse().flatMap(item => [
+          { role: 'user' as const, content: item.question },
+          { role: 'assistant' as const, content: item.answer, mode: item.mode }
+        ]);
+      },
+      error: () => { this.error = 'Your saved conversation could not be loaded. You can still start a new question.'; }
+    });
+  }
+
+  send(): void {
+    const text = this.question.trim();
+    if (text.length < 2 || this.loading) return;
+    this.messages = [...this.messages, { role: 'user', content: text }];
+    this.question = '';
+    this.error = '';
+    this.loading = true;
+    this.http.post<{answer: string; mode: string}>(`${API_BASE_URL}/api/tutor/chat`, {
+      message: text, language: this.language
+    }, { headers: { Authorization: `Bearer ${this.token}` } }).subscribe({
+      next: result => {
+        this.messages = [...this.messages, { role: 'assistant', content: result.answer, mode: result.mode }];
+        this.loading = false;
+      },
+      error: error => {
+        this.error = error?.error?.detail || 'Could not reach the learning service. Please try again.';
+        this.messages = this.messages.filter((item, index) => !(item.role === 'user' && index === this.messages.length - 1));
+        this.loading = false;
+      }
+    });
+  }
+
+  onEnter(event: Event): void {
+    const keyboard = event as KeyboardEvent;
+    if (!keyboard.shiftKey) { keyboard.preventDefault(); this.send(); }
+  }
+}

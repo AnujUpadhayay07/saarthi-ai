@@ -186,10 +186,18 @@ export class DashboardPage implements OnInit {
     return Number.isNaN(date.getTime()) ? 'Recently completed' : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   }
 
+  private localDate(): string {
+    const now = new Date();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${now.getFullYear()}-${month}-${day}`;
+  }
+
   private loadSummary(): void {
     this.loading = true;
     this.http.get<LearningSummary>(`${API_BASE_URL}/api/learning/summary`, {
-      headers: { Authorization: `Bearer ${this.token}` }
+      headers: { Authorization: `Bearer ${this.token}` },
+      params: { local_date: this.localDate() }
     }).subscribe({
       next: result => { this.summary = result; this.loading = false; },
       error: error => {

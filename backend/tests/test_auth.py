@@ -493,3 +493,24 @@ def test_github_login_intent_does_not_register_unknown_user(monkeypatch, tmp_pat
     with main.get_connection() as connection:
         assert connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM github_accounts").fetchone()[0] == 0
+
+
+
+def test_production_github_oauth_requires_persistent_postgres(monkeypatch):
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv(
+        "GITHUB_REDIRECT_URI",
+        "https://api.example.com/api/auth/github/callback",
+    )
+    monkeypatch.setenv("FRONTEND_URL", "https://app.example.com")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    with TestClient(main.app) as client:
+        response = client.get(
+            "/api/auth/github/start?mode=register",
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 503
+    assert "persistent PostgreSQL" in response.json()["detail"]

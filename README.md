@@ -16,6 +16,17 @@ Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year 
 - Mayura / Sarvam Translate for additional translation workflows
 - Interactive quizzes and structured revision
 
+## Sarvam product integration status
+
+| Sarvam product | Saarthi AI use | Status |
+| --- | --- | --- |
+| Sarvam 105B | Multilingual AI tutor and contextual follow-up answers | Integrated; real API calls remain opt-in |
+| Saaras | Speech-to-text for spoken questions | Planned |
+| Bulbul | Text-to-speech for spoken tutor answers | Planned |
+| Mayura / Sarvam Translate | Translation of learning explanations | Planned |
+
+Do not mark a product as used in the hackathon submission until its corresponding integration is implemented and tested. The development mock mode is not counted as a live Sarvam API integration.
+
 ## Technology
 - Python
 - Sarvam AI SDK

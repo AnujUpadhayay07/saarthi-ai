@@ -247,3 +247,51 @@ def test_password_reset_enforces_five_incorrect_otp_attempts(monkeypatch, tmp_pa
             json={"email": email, "otp": delivered["otp"]},
         )
         assert response.status_code == 429
+
+
+
+def test_postgres_connection_adapter_translates_placeholders_and_closes(monkeypatch):
+    executed = {}
+    state = {"closed": False, "commits": 0}
+
+    class FakeCursor:
+        def fetchone(self):
+            return {"value": 7}
+
+    class FakePostgresConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, parameters):
+            executed["query"] = query
+            executed["parameters"] = parameters
+            return FakeCursor()
+
+        def commit(self):
+            state["commits"] += 1
+
+        def close(self):
+            state["closed"] = True
+
+    fake_connection = FakePostgresConnection()
+
+    def fake_connect(url, row_factory, connect_timeout):
+        assert url == "postgresql://user:pass@example.test/db"
+        assert row_factory is main.dict_row
+        assert connect_timeout == 10
+        return fake_connection
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@example.test/db")
+    monkeypatch.setattr(main.psycopg, "connect", fake_connect)
+
+    with main.get_connection() as connection:
+        result = connection.execute("SELECT ? AS value", (7,)).fetchone()
+        assert result["value"] == 7
+        connection.commit()
+
+    assert executed == {"query": "SELECT %s AS value", "parameters": (7,)}
+    assert state["commits"] == 1
+    assert state["closed"] is True

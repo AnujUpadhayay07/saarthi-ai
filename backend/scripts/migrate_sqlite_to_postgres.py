@@ -1,0 +1,181 @@
+"""Safely migrate a local Saarthi AI SQLite database to an empty PostgreSQL database.
+
+Dry-run is the default. Use --apply only after reviewing the source and target.
+The script refuses to write if any target table already contains rows.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sqlite3
+from pathlib import Path
+
+import psycopg
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT / ".env")
+
+TABLES = ("users", "sessions", "password_reset_otps")
+COLUMNS = {
+    "users": ("id", "name", "email", "password_hash", "created_at"),
+    "sessions": ("id", "user_id", "token_hash", "expires_at", "created_at"),
+    "password_reset_otps": (
+        "email", "otp_salt", "otp_hash", "expires_at", "attempts",
+        "last_sent_at", "reset_token_hash", "reset_token_expires_at",
+    ),
+}
+SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        id BIGSERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sessions (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id),
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at BIGINT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS password_reset_otps (
+        email TEXT PRIMARY KEY,
+        otp_salt TEXT NOT NULL,
+        otp_hash TEXT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_sent_at BIGINT NOT NULL,
+        reset_token_hash TEXT,
+        reset_token_expires_at BIGINT
+    )
+    """,
+)
+
+
+def read_sqlite_snapshot(source: Path) -> dict[str, list[tuple]]:
+    if not source.is_file():
+        raise FileNotFoundError(f"SQLite database not found: {source}")
+
+    snapshot: dict[str, list[tuple]] = {}
+    with sqlite3.connect(f"file:{source.resolve().as_posix()}?mode=ro", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        existing = {
+            row["name"]
+            for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        missing = set(TABLES) - existing
+        if missing:
+            raise RuntimeError(
+                "SQLite database is missing required tables: "
+                + ", ".join(sorted(missing))
+            )
+
+        for table in TABLES:
+            columns = ", ".join(COLUMNS[table])
+            snapshot[table] = [
+                tuple(row)
+                for row in db.execute(f"SELECT {columns} FROM {table}").fetchall()
+            ]
+    return snapshot
+
+
+def ensure_postgres_schema(connection) -> None:
+    for statement in SCHEMA:
+        connection.execute(statement)
+
+
+def target_row_counts(connection) -> dict[str, int]:
+    return {
+        table: connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        for table in TABLES
+    }
+
+
+def insert_snapshot(connection, snapshot: dict[str, list[tuple]]) -> None:
+    for table in TABLES:
+        columns = COLUMNS[table]
+        column_sql = ", ".join(columns)
+        placeholders = ", ".join(["%s"] * len(columns))
+        rows = snapshot[table]
+        if rows:
+            connection.executemany(
+                f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})",
+                rows,
+            )
+
+    for table in ("users", "sessions"):
+        connection.execute(
+            f"""
+            SELECT setval(
+                pg_get_serial_sequence('{table}', 'id'),
+                COALESCE(MAX(id), 1),
+                MAX(id) IS NOT NULL
+            )
+            FROM {table}
+            """
+        )
+
+
+def migrate(source: Path, database_url: str, apply: bool) -> None:
+    snapshot = read_sqlite_snapshot(source)
+    source_counts = {table: len(snapshot[table]) for table in TABLES}
+
+    with psycopg.connect(database_url, connect_timeout=10) as connection:
+        ensure_postgres_schema(connection)
+        destination_counts = target_row_counts(connection)
+        if any(destination_counts.values()):
+            raise RuntimeError(
+                "Refusing to migrate: target database is not empty. "
+                f"Target row counts: {destination_counts}"
+            )
+
+        print(f"Source SQLite: {source.resolve()}")
+        print(f"Source rows: {source_counts}")
+        print(f"Target PostgreSQL rows before migration: {destination_counts}")
+
+        if not apply:
+            print("DRY RUN ONLY: no user, session, or OTP data was copied.")
+            print("Re-run with --apply to perform the migration.")
+            return
+
+        insert_snapshot(connection, snapshot)
+
+    print("Migration completed successfully.")
+    print(f"Rows copied: {source_counts}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--source",
+        type=Path,
+        default=Path(
+            os.getenv("DATABASE_PATH", str(ROOT / "backend" / "data" / "users.db"))
+        ).expanduser(),
+        help="Source SQLite database file (defaults to DATABASE_PATH).",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Copy data. Without this flag, the script performs a dry run.",
+    )
+    args = parser.parse_args()
+
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if not database_url:
+        parser.error("DATABASE_URL must be set in the environment or root .env file.")
+
+    migrate(args.source, database_url, args.apply)
+
+
+if __name__ == "__main__":
+    main()

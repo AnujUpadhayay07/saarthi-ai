@@ -20,7 +20,7 @@ from sarvamai import SarvamAI
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-app = FastAPI(title="Seekho AI API", version="1.1.0")
+app = FastAPI(title="Saarthi AI API", version="1.1.0")
 
 _default_origins = "http://localhost:4200,http://127.0.0.1:4200"
 ALLOWED_ORIGINS = [
@@ -226,7 +226,7 @@ class LoginRequest(BaseModel):
 
 @app.get("/")
 def root():
-    return {"status": "ok", "service": "Seekho AI API", "docs": "/docs"}
+    return {"status": "ok", "service": "Saarthi AI API", "docs": "/docs"}
 
 
 @app.get("/api/health")
@@ -239,7 +239,7 @@ def health():
 
     return {
         "status": "healthy",
-        "project": "Seekho AI",
+        "project": "Saarthi AI",
         "database": "connected",
     }
 
@@ -352,17 +352,17 @@ def logout(authorization: str | None = Header(default=None)):
 
 
 def send_password_reset_email(recipient: str, otp: str):
-    subject = "Your Seekho AI password reset code"
+    subject = "Your Saarthi AI password reset code"
     body = f"""Hello,
 
-Your Seekho AI password reset code is: {otp}
+Your Saarthi AI password reset code is: {otp}
 
 This code expires in 10 minutes.
 You can request another code after 60 seconds.
 
 If you did not request this, you can ignore this email.
 
-Seekho AI Support
+Saarthi AI Support
 """
 
     brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
@@ -373,7 +373,7 @@ Seekho AI Support
 
         payload = {
             "sender": {
-                "name": os.getenv("BREVO_SENDER_NAME", "Seekho AI").strip() or "Seekho AI",
+                "name": os.getenv("BREVO_SENDER_NAME", "Saarthi AI").strip() or "Saarthi AI",
                 "email": sender_email,
             },
             "to": [{"email": recipient}],
@@ -404,7 +404,7 @@ Seekho AI Support
 
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = f"Seekho AI <{smtp_email}>"
+    message["From"] = f"Saarthi AI <{smtp_email}>"
     message["To"] = recipient
     message.set_content(body)
 
@@ -588,7 +588,7 @@ def tutor_chat(request: TutorRequest):
                 {
                     "role": "system",
                     "content": (
-                        "You are Seekho AI, a friendly multilingual learning tutor. "
+                        "You are Saarthi AI, a friendly multilingual learning tutor. "
                         f"Explain concepts clearly in {request.language}. "
                         "Use simple language, accurate explanations and examples. "
                         "If a question is ambiguous, ask one short clarifying question."

@@ -57,3 +57,40 @@ def test_read_sqlite_snapshot_preserves_authentication_records(tmp_path):
     assert snapshot["password_reset_otps"] == [
         ("test@example.com", "salt", "otp-hash", 2000000000, 2, 1900000000, "reset-hash", 2000000000)
     ]
+
+
+
+def test_insert_snapshot_uses_psycopg_cursor_executemany():
+    from scripts.migrate_sqlite_to_postgres import insert_snapshot
+
+    calls = {"batches": [], "sequences": []}
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def executemany(self, query, rows):
+            calls["batches"].append((query, rows))
+
+    class FakeConnection:
+        def cursor(self):
+            return FakeCursor()
+
+        def execute(self, query):
+            calls["sequences"].append(query)
+
+    snapshot = {
+        "users": [(1, "User", "user@example.com", "hash", "2026-12-26 10:00:00")],
+        "sessions": [(2, 1, "token-hash", 2000000000, "2026-12-26 10:01:00")],
+        "password_reset_otps": [],
+    }
+
+    insert_snapshot(FakeConnection(), snapshot)
+
+    assert len(calls["batches"]) == 2
+    assert "INSERT INTO users" in calls["batches"][0][0]
+    assert "INSERT INTO sessions" in calls["batches"][1][0]
+    assert len(calls["sequences"]) == 2

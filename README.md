@@ -93,4 +93,4 @@ All learning and tutor endpoints require the Saarthi session token in the `Autho
 - `GET /api/tutor/history` — retrieve the latest 20 conversation turns for the signed-in account.
 - `POST /api/tutor/chat` — generate a tutor answer and save it to that account's private history.
 
-The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. The tutor API rejects unauthenticated requests.
+The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. The tutor API rejects unauthenticated requests and enforces a per-account limit of 20 requests per hour to protect API credits.

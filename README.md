@@ -87,7 +87,7 @@ Local development defaults:
 - Frontend origin: `http://localhost:4200`
 
 Current production deployment values:
-- Vercel frontend origin / OAuth App Homepage URL: `https://seekho-ai-anuj-upadhayays-projects.vercel.app`
+- Vercel frontend origin / OAuth App Homepage URL: `https://seekho-ai-sandy.vercel.app`
 - Render callback / OAuth App Authorization callback URL: `https://saarthi-ai-api-o1b0.onrender.com/api/auth/github/callback`
 - Set `FRONTEND_URL` to the Vercel frontend origin above.
 - Include that exact Vercel origin in `CORS_ORIGINS`.

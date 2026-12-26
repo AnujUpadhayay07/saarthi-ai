@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
-TABLES = ("users", "sessions", "password_reset_otps")
+TABLES = ("users", "sessions", "password_reset_otps", "login_rate_limits")
 COLUMNS = {
     "users": ("id", "name", "email", "password_hash", "created_at"),
     "sessions": ("id", "user_id", "token_hash", "expires_at", "created_at"),
@@ -24,6 +24,7 @@ COLUMNS = {
         "email", "otp_salt", "otp_hash", "expires_at", "attempts",
         "last_sent_at", "reset_token_hash", "reset_token_expires_at",
     ),
+    "login_rate_limits": ("key_hash", "attempts", "window_started_at", "locked_until"),
 }
 SCHEMA = (
     """
@@ -54,6 +55,14 @@ SCHEMA = (
         last_sent_at BIGINT NOT NULL,
         reset_token_hash TEXT,
         reset_token_expires_at BIGINT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS login_rate_limits (
+        key_hash TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        window_started_at BIGINT NOT NULL,
+        locked_until BIGINT NOT NULL DEFAULT 0
     )
     """,
 )

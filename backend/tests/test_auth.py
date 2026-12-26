@@ -439,7 +439,7 @@ def test_github_oauth_callback_and_exchange_create_one_time_saarthi_session(monk
             headers={"Authorization": f"Bearer {payload['access_token']}"},
         )
         assert current_user.status_code == 200
-        assert current_user.json()["email"] == "github.test@example.com"
+        assert current_user.json()["user"]["email"] == "github.test@example.com"
 
     with main.get_connection() as connection:
         assert connection.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1

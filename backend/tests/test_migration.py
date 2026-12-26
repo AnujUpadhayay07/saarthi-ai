@@ -1,4 +1,9 @@
 import sqlite3
+import sys
+from pathlib import Path
+
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_BACKEND_DIR))
 
 from scripts.migrate_sqlite_to_postgres import read_sqlite_snapshot
 

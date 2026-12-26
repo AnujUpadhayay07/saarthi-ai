@@ -160,7 +160,7 @@ def insert_snapshot(connection, snapshot: dict[str, list[tuple]]) -> None:
         columns = COLUMNS[table]
         column_sql = ", ".join(columns)
         placeholders = ", ".join(["%s"] * len(columns))
-        rows = snapshot[table]
+        rows = snapshot.get(table, [])
         if rows:
             with connection.cursor() as cursor:
                 cursor.executemany(
@@ -168,7 +168,11 @@ def insert_snapshot(connection, snapshot: dict[str, list[tuple]]) -> None:
                     rows,
                 )
 
-    for table in ("users", "sessions", "learning_sessions", "tutor_history"):
+    sequence_tables = ("users", "sessions") + tuple(
+        table for table in ("learning_sessions", "tutor_history")
+        if snapshot.get(table)
+    )
+    for table in sequence_tables:
         connection.execute(
             f"""
             SELECT setval(

@@ -371,6 +371,7 @@ def register(request: RegisterRequest):
 def login(request: LoginRequest):
     now = int(time.time())
     rate_key = hashlib.sha256(request.email.encode("utf-8")).hexdigest()
+    invalid_credentials = False
 
     with get_connection() as connection:
         rate = connection.execute(
@@ -414,22 +415,25 @@ def login(request: LoginRequest):
                 """,
                 (rate_key, now, now - 900, now - 900, now - 900, now),
             )
-            raise HTTPException(status_code=401, detail="Incorrect email or password.")
+            invalid_credentials = True
+        else:
+            connection.execute(
+                "DELETE FROM login_rate_limits WHERE key_hash = ?", (rate_key,)
+            )
 
-        connection.execute(
-            "DELETE FROM login_rate_limits WHERE key_hash = ?", (rate_key,)
-        )
+            token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            expires_at = now + 7 * 24 * 60 * 60
 
-        token = secrets.token_urlsafe(32)
-        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        now = int(time.time())
-        expires_at = now + 7 * 24 * 60 * 60
+            connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+            connection.execute(
+                "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+                (user["id"], token_hash, expires_at),
+            )
 
-        connection.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
-        connection.execute(
-            "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
-            (user["id"], token_hash, expires_at),
-        )
+    # Commit the failed-attempt counter before returning an authentication error.
+    if invalid_credentials:
+        raise HTTPException(status_code=401, detail="Incorrect email or password.")
 
     return {
         "message": "Login successful.",

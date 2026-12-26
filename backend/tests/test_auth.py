@@ -146,3 +146,21 @@ def test_password_reset_state_is_saved_before_email_delivery(monkeypatch, tmp_pa
             "/api/auth/password-reset/request", json={"email": email}
         )
         assert response.status_code == 429
+
+
+def test_health_endpoint_checks_database_connectivity(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "health.db")
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        response = client.get("/api/health")
+        assert response.status_code == 200
+        assert response.json()["database"] == "connected"
+
+        def unavailable_database():
+            raise RuntimeError("Database connection unavailable")
+
+        monkeypatch.setattr(main, "get_connection", unavailable_database)
+        response = client.get("/api/health")
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Database unavailable."

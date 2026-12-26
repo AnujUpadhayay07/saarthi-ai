@@ -22,7 +22,7 @@ const requireAuth: CanActivateFn = () => {
   );
 };
 import {
-  LandingPage, LoginPage, SignupPage, ForgotPasswordPage,
+  LandingPage, LoginPage, SignupPage, ForgotPasswordPage, GithubCallbackPage,
   DashboardPage, TutorPage, PrivacyPage, TermsPage, NotFoundPage
 } from './pages';
 
@@ -30,6 +30,7 @@ export const routes: Routes = [
   { path: '', component: LandingPage, title: 'Saarthi AI — Learn at your pace' },
   { path: 'login', component: LoginPage, title: 'Log in — Saarthi AI' },
   { path: 'signup', component: SignupPage, title: 'Create account — Saarthi AI' },
+  { path: 'auth/callback', component: GithubCallbackPage, title: 'GitHub sign-in — Saarthi AI' },
   { path: 'forgot-password', component: ForgotPasswordPage, title: 'Reset password — Saarthi AI' },
   { path: 'learn', component: DashboardPage, canActivate: [requireAuth], title: 'Your learning space — Saarthi AI' },
   { path: 'tutor', component: TutorPage, canActivate: [requireAuth], title: 'AI Tutor — Saarthi AI' },

@@ -15,6 +15,7 @@ from email.message import EmailMessage
 from urllib.request import Request as URLRequest, urlopen
 from urllib.parse import urlencode, urlsplit
 from pathlib import Path
+from datetime import date as calendar_date
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Header, Request as APIRequest
@@ -1100,9 +1101,17 @@ def complete_password_reset(request: CompletePasswordResetRequest):
 
 
 @app.get("/api/learning/summary")
-def learning_summary(authorization: str | None = Header(default=None)):
+def learning_summary(
+    authorization: str | None = Header(default=None),
+    local_date: str | None = None,
+):
     user = _authenticated_user(authorization)
-    today = time.strftime("%Y-%m-%d", time.localtime())
+    today = calendar_date.today().isoformat()
+    if local_date:
+        try:
+            today = calendar_date.fromisoformat(local_date).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid local date.")
     with get_connection() as connection:
         totals = connection.execute(
             """

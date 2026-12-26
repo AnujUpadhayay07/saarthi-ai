@@ -18,7 +18,7 @@ from sarvamai import SarvamAI
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-app = FastAPI(title="Saarthi AI API", version="1.1.0")
+app = FastAPI(title="Seekho AI API", version="1.1.0")
 
 _default_origins = "http://localhost:4200,http://127.0.0.1:4200"
 ALLOWED_ORIGINS = [
@@ -224,7 +224,7 @@ class LoginRequest(BaseModel):
 
 @app.get("/")
 def root():
-    return {"status": "ok", "service": "Saarthi AI API", "docs": "/docs"}
+    return {"status": "ok", "service": "Seekho AI API", "docs": "/docs"}
 
 
 @app.get("/api/health")
@@ -237,7 +237,7 @@ def health():
 
     return {
         "status": "healthy",
-        "project": "Saarthi AI",
+        "project": "Seekho AI",
         "database": "connected",
     }
 
@@ -357,20 +357,20 @@ def send_password_reset_email(recipient: str, otp: str):
         raise RuntimeError("Gmail SMTP is not configured.")
 
     message = EmailMessage()
-    message["Subject"] = "Your Saarthi AI password reset code"
-    message["From"] = f"Saarthi AI <{smtp_email}>"
+    message["Subject"] = "Your Seekho AI password reset code"
+    message["From"] = f"Seekho AI <{smtp_email}>"
     message["To"] = recipient
     message.set_content(
         f"""Hello,
 
-Your Saarthi AI password reset code is: {otp}
+Your Seekho AI password reset code is: {otp}
 
 This code expires in 10 minutes.
 You can request another code after 60 seconds.
 
 If you did not request this, you can ignore this email.
 
-Saarthi AI Support
+Seekho AI Support
 """
     )
 
@@ -555,7 +555,7 @@ def tutor_chat(request: TutorRequest):
                 {
                     "role": "system",
                     "content": (
-                        "You are Saarthi AI, a friendly multilingual learning tutor. "
+                        "You are Seekho AI, a friendly multilingual learning tutor. "
                         f"Explain concepts clearly in {request.language}. "
                         "Use simple language, accurate explanations and examples. "
                         "If a question is ambiguous, ask one short clarifying question."

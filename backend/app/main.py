@@ -229,6 +229,12 @@ def root():
 
 @app.get("/api/health")
 def health():
+    try:
+        with get_connection() as connection:
+            connection.execute("SELECT 1").fetchone()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable.")
+
     return {
         "status": "healthy",
         "project": "Saarthi AI",

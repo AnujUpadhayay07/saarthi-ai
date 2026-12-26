@@ -404,14 +404,8 @@ def request_password_reset(request: PasswordResetRequest):
     salt = secrets.token_bytes(16)
     otp_hash = hashlib.sha256(salt + otp.encode("ascii")).hexdigest()
 
-    try:
-        send_password_reset_email(request.email, otp)
-    except Exception:
-        raise HTTPException(
-            status_code=503,
-            detail="Email delivery failed. Check Gmail SMTP configuration and try again.",
-        )
-
+    # Persist the OTP before attempting delivery. If the provider accepts the
+    # email but the request times out, the delivered code must still be valid.
     with get_connection() as connection:
         connection.execute(
             """
@@ -429,6 +423,16 @@ def request_password_reset(request: PasswordResetRequest):
                 reset_token_expires_at = NULL
             """,
             (request.email, salt.hex(), otp_hash, now + 600, now),
+        )
+
+    try:
+        send_password_reset_email(request.email, otp)
+    except Exception:
+        # Keep the short-lived record: delivery may have succeeded remotely
+        # even if the provider connection timed out before confirming it.
+        raise HTTPException(
+            status_code=503,
+            detail="Email delivery failed. Please try again after 60 seconds.",
         )
 
     return {"message": "If this email is registered, a reset code will be sent."}

@@ -64,6 +64,12 @@ Local development defaults:
 - Callback: `http://127.0.0.1:8000/api/auth/github/callback`
 - Frontend origin: `http://localhost:4200`
 
+Current production deployment values:
+- Vercel frontend origin / OAuth App Homepage URL: `https://seekho-ai-anuj-upadhayays-projects.vercel.app`
+- Render callback / OAuth App Authorization callback URL: `https://saarthi-ai-api-o1b0.onrender.com/api/auth/github/callback`
+- Set `FRONTEND_URL` to the Vercel frontend origin above.
+- Include that exact Vercel origin in `CORS_ORIGINS`.
+
 The implementation uses a random one-time state bound to an HttpOnly, SameSite=Lax cookie, PKCE S256, a server-side client secret, a verified primary GitHub email, and a short-lived one-time exchange code. GitHub's access token is used only by the backend to fetch the user's profile and verified email; it is not returned to the browser or stored. The Saarthi session is issued only after the one-time code is atomically consumed.
 
 GitHub OAuth credentials are required before the buttons can complete sign-in. Never send the client secret in chat. The migration utility also preserves linked GitHub identities when moving SQLite data to PostgreSQL.

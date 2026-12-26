@@ -152,3 +152,49 @@ def test_insert_snapshot_includes_learning_records():
     assert any("INSERT INTO tutor_history" in query for query in sql)
     assert any("INSERT INTO tutor_rate_limits" in query for query in sql)
     assert len(sequences) == 4
+
+
+
+def test_insert_snapshot_preserves_quiz_records_and_sequences():
+    from scripts.migrate_sqlite_to_postgres import insert_snapshot
+
+    batches = []
+    sequences = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def executemany(self, query, rows):
+            batches.append((query, rows))
+
+    class FakeConnection:
+        def cursor(self):
+            return FakeCursor()
+
+        def execute(self, query):
+            sequences.append(query)
+
+    snapshot = {
+        "users": [(8, "Quiz User", "quiz@example.com", "hash", "2026-12-26 10:00:00")],
+        "sessions": [],
+        "password_reset_otps": [],
+        "login_rate_limits": [],
+        "github_accounts": [],
+        "learning_sessions": [],
+        "tutor_history": [],
+        "tutor_rate_limits": [],
+        "quizzes": [(12, 8, "Java", "English", "[]", "2026-12-26 10:10:00")],
+        "quiz_attempts": [(14, 12, 8, "[0,1,2,3,0]", 4, 5, "2026-12-26 10:12:00")],
+    }
+
+    insert_snapshot(FakeConnection(), snapshot)
+
+    sql = [query for query, _ in batches]
+    assert any("INSERT INTO quizzes" in query for query in sql)
+    assert any("INSERT INTO quiz_attempts" in query for query in sql)
+    assert any("quizzes" in query for query in sequences)
+    assert any("quiz_attempts" in query for query in sequences)

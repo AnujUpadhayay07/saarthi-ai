@@ -11,6 +11,7 @@ Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year 
 - Saaras v4 speech-to-text for short voice questions
 - Bulbul text-to-speech with spoken tutor answers
 - Mayura conversational translation for tutor explanations
+- Interactive five-question quizzes with server-side scoring, explanations and account history
 - Microphone recording, audio playback and answer translation in the Angular tutor
 - Multilingual tutor responses for supported language prompts
 
@@ -38,7 +39,7 @@ Do not mark a product as used in the hackathon submission until its correspondin
 2. Create a Python virtual environment.
 3. Install dependencies.
 4. Copy `.env.example` to `.env` and add your configuration.
-5. Keep `MOCK_AI=true`, `MOCK_VOICE=true` and `MOCK_TRANSLATION=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B; set `MOCK_VOICE=false` separately to enable Saaras and Bulbul.
+5. Keep `MOCK_AI=true`, `MOCK_VOICE=true`, `MOCK_TRANSLATION=true` and `MOCK_QUIZ=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B; set `MOCK_VOICE=false` separately to enable Saaras and Bulbul.
 
 Never commit API keys or `.env` files.
 
@@ -107,5 +108,8 @@ All learning and tutor endpoints require the Saarthi session token in the `Autho
 - `POST /api/tutor/voice/transcribe` — transcribe a short raw audio upload with Saaras v4 (authenticated; WebM/WAV/MP3 and other supported formats; 10 MB upload cap).
 - `POST /api/tutor/voice/speak` — generate MP3 speech from tutor text with Bulbul (authenticated; maximum 2,500 characters).
 - `POST /api/tutor/translate` — translate tutor explanations with Mayura v1 into the selected Indian language (authenticated; up to 2,500 characters, internally chunked to the 1,000-character Mayura limit).
+- `POST /api/quizzes/generate` — generate five MCQs by topic, language and difficulty (authenticated; real 105B generation is opt-in).
+- `POST /api/quizzes/{quiz_id}/submit` — score a quiz on the server, save the attempt and return explanations (one submission per quiz).
+- `GET /api/quizzes/recent` — list the signed-in learner's recent quizzes and scores.
 
 The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. Tutor and voice APIs reject unauthenticated requests and share a per-account limit of 20 Sarvam operations per hour to protect API credits.

@@ -380,7 +380,7 @@ def test_quiz_endpoints_require_authentication():
         ).status_code == 401
         assert client.post(
             "/api/quizzes/1/submit",
-            json={"answers": [0, 1, 2, 3, 0]},
+            json={"answers": [0, 1, 2, 3, 0, 1, 2, 1, 0, 0], "elapsed_seconds": 30},
         ).status_code == 401
         assert client.get("/api/quizzes/recent").status_code == 401
 
@@ -402,7 +402,7 @@ def test_mock_quiz_generation_scoring_and_single_submission(monkeypatch, tmp_pat
         assert generated.status_code == 201
         payload = generated.json()
         quiz_id = payload["quiz"]["id"]
-        assert len(payload["questions"]) == 5
+        assert len(payload["questions"]) == 10
         assert all(len(item["options"]) == 4 for item in payload["questions"])
         assert all("correct_index" not in item for item in payload["questions"])
         assert payload["mode"] == "mock"
@@ -410,13 +410,13 @@ def test_mock_quiz_generation_scoring_and_single_submission(monkeypatch, tmp_pat
         submitted = client.post(
             f"/api/quizzes/{quiz_id}/submit",
             headers=headers,
-            json={"answers": [0, 1, 2, 1, 0]},
+            json={"answers": [0, 1, 2, 1, 0, 0, 1, 2, 1, 0], "elapsed_seconds": 30},
         )
         assert submitted.status_code == 200
         result = submitted.json()
-        assert result["attempt"]["score"] == 5
-        assert result["attempt"]["total"] == 5
-        assert len(result["results"]) == 5
+        assert result["attempt"]["score"] == 10
+        assert result["attempt"]["total"] == 10
+        assert len(result["results"]) == 10
         assert all(item["correct"] for item in result["results"])
 
         repeated = client.post(
@@ -429,7 +429,7 @@ def test_mock_quiz_generation_scoring_and_single_submission(monkeypatch, tmp_pat
         recent = client.get("/api/quizzes/recent", headers=headers)
         assert recent.status_code == 200
         assert len(recent.json()["items"]) == 1
-        assert recent.json()["items"][0]["score"] == 5
+        assert recent.json()["items"][0]["score"] == 10
 
 
 def test_quizzes_are_isolated_between_accounts(monkeypatch, tmp_path):
@@ -499,7 +499,7 @@ def test_sarvam_quiz_generation_validates_and_hides_answer_key(monkeypatch, tmp_
             "correct_index": index % 4,
             "explanation": f"Explanation for question {index}.",
         }
-        for index in range(5)
+        for index in range(10)
     ]
     captured = {}
 
@@ -528,10 +528,10 @@ def test_sarvam_quiz_generation_validates_and_hides_answer_key(monkeypatch, tmp_
 
     assert response.status_code == 201
     assert response.json()["mode"] == "sarvam"
-    assert len(response.json()["questions"]) == 5
+    assert len(response.json()["questions"]) == 10
     assert all("correct_index" not in item for item in response.json()["questions"])
     assert captured["model"] == "sarvam-105b-conversations"
-    assert captured["max_tokens"] == 1800
+    assert captured["max_tokens"] == 3000
 
 
 def test_sarvam_quiz_rejects_invalid_model_output(monkeypatch, tmp_path):

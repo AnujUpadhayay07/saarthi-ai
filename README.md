@@ -57,7 +57,7 @@ The login and signup pages use the same GitHub OAuth application with separate i
    - `GITHUB_CLIENT_SECRET`
    - `GITHUB_REDIRECT_URI`
    - `FRONTEND_URL`
-6. Add the production frontend origin to `CORS_ORIGINS` and keep the callback on HTTPS.
+6. Add the production frontend origin to `CORS_ORIGINS` and keep the callback on HTTPS. Production OAuth deliberately refuses to start until `DATABASE_URL` points to persistent PostgreSQL; this prevents accounts from being written to Render Free's ephemeral filesystem.
 
 Local development defaults:
 - Homepage: `http://localhost:4200`

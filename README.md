@@ -2,11 +2,19 @@
 
 Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year End Hackathon.
 
-## Project direction
-- AI-powered tutoring with Sarvam AI
-- Multilingual learning experience
-- Voice-first learning (planned)
-- Interactive quizzes and learning progress (planned)
+## Current product features
+- GitHub OAuth account registration and sign-in
+- Account-backed learning dashboard and daily learning goals
+- Learning-session history and personal activity summary
+- Authenticated AI tutor with private, per-account conversation history
+- Sarvam 105B chat integration (development mock mode is enabled by default)
+- Multilingual tutor responses for supported language prompts
+
+## Planned Sarvam integrations
+- Saaras speech-to-text for voice questions
+- Bulbul text-to-speech for spoken tutor answers
+- Mayura / Sarvam Translate for additional translation workflows
+- Interactive quizzes and structured revision
 
 ## Technology
 - Python
@@ -17,7 +25,8 @@ Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year 
 1. Clone this repository.
 2. Create a Python virtual environment.
 3. Install dependencies.
-4. Add your Sarvam API key to `.env`.
+4. Copy `.env.example` to `.env` and add your configuration.
+5. Keep `MOCK_AI=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B.
 
 Never commit API keys or `.env` files.
 
@@ -41,7 +50,7 @@ After checking the source path and target counts, run the actual copy explicitly
 python backend/scripts/migrate_sqlite_to_postgres.py --apply
 ```
 
-The script preserves user IDs, password hashes, sessions, password-reset records, login-throttle state, and linked GitHub identities. Keep the SQLite source and a separate backup until the migrated database has been verified. Never paste database URLs or credentials into chat or commit them to Git.
+The script preserves user IDs, password hashes, sessions, password-reset records, login-throttle state, linked GitHub identities, learning sessions, and tutor conversation history. Keep the SQLite source and a separate backup until the migrated database has been verified. Never paste database URLs or credentials into chat or commit them to Git.
 
 
 ## GitHub account registration and sign-in
@@ -73,3 +82,15 @@ Current production deployment values:
 The implementation uses a random one-time state bound to an HttpOnly, SameSite=Lax cookie, PKCE S256, a server-side client secret, a verified primary GitHub email, and a short-lived one-time exchange code. GitHub's access token is used only by the backend to fetch the user's profile and verified email; it is not returned to the browser or stored. The Saarthi session is issued only after the one-time code is atomically consumed.
 
 GitHub OAuth credentials are required before the buttons can complete sign-in. Never send the client secret in chat. The migration utility also preserves linked GitHub identities when moving SQLite data to PostgreSQL.
+
+
+## Learning API
+
+All learning and tutor endpoints require the Saarthi session token in the `Authorization: Bearer <token>` header.
+
+- `GET /api/learning/summary` — account profile, total learning time, session count, today's minutes and recent sessions.
+- `POST /api/learning/sessions` — save a completed learning session (1–180 minutes, optional topic).
+- `GET /api/tutor/history` — retrieve the latest 20 conversation turns for the signed-in account.
+- `POST /api/tutor/chat` — generate a tutor answer and save it to that account's private history.
+
+The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. The tutor API rejects unauthenticated requests.

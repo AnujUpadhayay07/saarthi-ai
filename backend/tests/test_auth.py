@@ -290,3 +290,30 @@ def test_postgres_connection_adapter_translates_placeholders_and_closes(monkeypa
     
     assert executed == {"query": "SELECT %s AS value", "parameters": (7,)}
     assert state["closed"] is True
+
+
+
+def test_login_rate_limit_blocks_after_five_failed_attempts(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "login_rate_limit.db")
+    main.initialize_database()
+    email = "login.limit@example.com"
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/auth/register",
+            json={"name": "Login Limit", "email": email, "password": "LimitPass@123"},
+        )
+        assert response.status_code == 201
+
+        for _ in range(5):
+            response = client.post(
+                "/api/auth/login",
+                json={"email": email, "password": "WrongPass@123"},
+            )
+            assert response.status_code == 401
+
+        response = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "LimitPass@123"},
+        )
+        assert response.status_code == 429

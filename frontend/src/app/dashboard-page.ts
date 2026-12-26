@@ -78,8 +78,8 @@ interface QuizHistoryItem {
       <section class="goal-card" style="margin-top:-18px">
         <div class="section-title"><div><span class="eyebrow">PRACTICE SNAPSHOT</span><h2>Your quiz progress</h2></div><a routerLink="/quiz" class="continue-link">Take a quiz →</a></div>
         <div class="stats" style="margin:0;grid-template-columns:repeat(3,minmax(0,1fr))">
-          <article class="stat"><span class="stat-label">QUIZZES COMPLETED</span><strong class="stat-value">{{ completedQuizzes }}</strong><span class="stat-foot">Submitted attempts</span></article>
-          <article class="stat"><span class="stat-label">AVERAGE SCORE</span><strong class="stat-value">{{ averageQuizScore }}<small style="font-size:13px">%</small></strong><span class="stat-foot">Across completed quizzes</span></article>
+          <article class="stat"><span class="stat-label">RECENT COMPLETED</span><strong class="stat-value">{{ completedQuizzes }}</strong><span class="stat-foot">Submitted attempts</span></article>
+          <article class="stat"><span class="stat-label">RECENT AVERAGE</span><strong class="stat-value">{{ averageQuizScore }}<small style="font-size:13px">%</small></strong><span class="stat-foot">Across the 10 most recent quizzes</span></article>
           <article class="stat"><span class="stat-label">LATEST RESULT</span><strong class="stat-value">{{ latestQuizScore }}</strong><span class="stat-foot">{{ latestQuizLabel }}</span></article>
         </div>
       </section>

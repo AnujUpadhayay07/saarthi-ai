@@ -160,6 +160,13 @@ def initialize_database():
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS tutor_rate_limits (
+                user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                requests INTEGER NOT NULL DEFAULT 0,
+                window_started_at BIGINT NOT NULL
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS oauth_states (
                 state_hash TEXT PRIMARY KEY,
                 code_verifier TEXT NOT NULL,
@@ -243,6 +250,13 @@ def initialize_database():
                 language TEXT NOT NULL,
                 mode TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS tutor_rate_limits (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                requests INTEGER NOT NULL DEFAULT 0,
+                window_started_at INTEGER NOT NULL
             )
             """,
             """
@@ -1187,7 +1201,26 @@ def tutor_chat(
     authorization: str | None = Header(default=None),
 ):
     user = _authenticated_user(authorization)
+    now = int(time.time())
     with get_connection() as connection:
+        usage = connection.execute(
+            """
+            INSERT INTO tutor_rate_limits (user_id, requests, window_started_at)
+            VALUES (?, 1, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                requests = CASE
+                    WHEN tutor_rate_limits.window_started_at <= ? THEN 1
+                    ELSE tutor_rate_limits.requests + 1
+                END,
+                window_started_at = CASE
+                    WHEN tutor_rate_limits.window_started_at <= ?
+                    THEN excluded.window_started_at
+                    ELSE tutor_rate_limits.window_started_at
+                END
+            RETURNING requests
+            """,
+            (user["id"], now, now - 3600, now - 3600),
+        ).fetchone()
         previous_turns = connection.execute(
             """
             SELECT question, answer
@@ -1197,6 +1230,12 @@ def tutor_chat(
             """,
             (user["id"],),
         ).fetchall()
+
+    if usage["requests"] > 20:
+        raise HTTPException(
+            status_code=429,
+            detail="You've reached the hourly tutor limit. Please try again later.",
+        )
 
     conversation_messages = []
     for turn in reversed(previous_turns):

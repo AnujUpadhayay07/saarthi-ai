@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import time
 import smtplib
+from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -43,10 +44,16 @@ DB_PATH = Path(
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
+@contextmanager
 def get_connection():
+    """Yield a SQLite connection and always close it after the transaction."""
     connection = sqlite3.connect(DB_PATH, timeout=10)
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def initialize_database():

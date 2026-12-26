@@ -662,12 +662,14 @@ export class ForgotPasswordPage {
 export class DashboardPage {
   goalMinutes = 30;
   completedMinutes = 0;
-  private readonly storageKey = 'seekho-daily-learning';
+  private readonly storageKey = 'saarthi-daily-learning';
+  private readonly legacyStorageKey = 'seekho-daily-learning';
 
   constructor() {
     const today = new Date().toLocaleDateString('en-CA');
     try {
-      const saved = JSON.parse(localStorage.getItem(this.storageKey) || 'null');
+      const storedProgress = localStorage.getItem(this.storageKey) ?? localStorage.getItem(this.legacyStorageKey);
+      const saved = JSON.parse(storedProgress || 'null');
       if (saved?.date === today) {
         this.goalMinutes = [15, 30, 45, 60].includes(saved.goal) ? saved.goal : 30;
         this.completedMinutes = Math.max(0, Math.min(this.goalMinutes, Number(saved.completed) || 0));

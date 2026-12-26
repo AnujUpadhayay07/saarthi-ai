@@ -1,5 +1,6 @@
 import os
 import re
+import base64
 import sqlite3
 import psycopg
 from psycopg.rows import dict_row
@@ -12,11 +13,13 @@ import smtplib
 from contextlib import contextmanager
 from email.message import EmailMessage
 from urllib.request import Request as URLRequest, urlopen
+from urllib.parse import urlencode
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Header, Request as APIRequest
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 from sarvamai import SarvamAI
 
@@ -126,6 +129,30 @@ def initialize_database():
                 locked_until BIGINT NOT NULL DEFAULT 0
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS github_accounts (
+                user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                github_id BIGINT NOT NULL UNIQUE,
+                github_login TEXT NOT NULL,
+                avatar_url TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state_hash TEXT PRIMARY KEY,
+                code_verifier TEXT NOT NULL,
+                intent TEXT NOT NULL,
+                expires_at BIGINT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS oauth_login_codes (
+                code_hash TEXT PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at BIGINT NOT NULL
+            )
+            """,
         )
     else:
         statements = (
@@ -166,6 +193,30 @@ def initialize_database():
                 attempts INTEGER NOT NULL DEFAULT 0,
                 window_started_at INTEGER NOT NULL,
                 locked_until INTEGER NOT NULL DEFAULT 0
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS github_accounts (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                github_id INTEGER NOT NULL UNIQUE,
+                github_login TEXT NOT NULL,
+                avatar_url TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state_hash TEXT PRIMARY KEY,
+                code_verifier TEXT NOT NULL,
+                intent TEXT NOT NULL,
+                expires_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS oauth_login_codes (
+                code_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires_at INTEGER NOT NULL
             )
             """,
         )

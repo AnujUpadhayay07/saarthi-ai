@@ -501,6 +501,10 @@ def verify_password_reset_otp(request: VerifyOtpRequest):
                 "UPDATE password_reset_otps SET attempts = attempts + 1 WHERE email = ?",
                 (request.email,),
             )
+            # The request raises HTTPException inside the transaction context.
+            # Commit the security counter explicitly so that rollback does not
+            # reset the failed-attempt count.
+            connection.commit()
             raise HTTPException(status_code=400, detail="Incorrect OTP.")
 
         reset_token = secrets.token_urlsafe(32)

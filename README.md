@@ -8,11 +8,12 @@ Saarthi AI is a multilingual AI learning assistant built for the Sarvam AI Year 
 - Learning-session history and personal activity summary
 - Authenticated AI tutor with private, per-account conversation history
 - Sarvam 105B chat integration (development mock mode is enabled by default)
+- Saaras v4 speech-to-text for short voice questions
+- Bulbul text-to-speech with spoken tutor answers
+- Microphone recording and audio playback in the Angular tutor
 - Multilingual tutor responses for supported language prompts
 
-## Planned Sarvam integrations
-- Saaras speech-to-text for voice questions
-- Bulbul text-to-speech for spoken tutor answers
+## Next planned features
 - Mayura / Sarvam Translate for additional translation workflows
 - Interactive quizzes and structured revision
 
@@ -61,7 +62,7 @@ After checking the source path and target counts, run the actual copy explicitly
 python backend/scripts/migrate_sqlite_to_postgres.py --apply
 ```
 
-The script preserves user IDs, password hashes, sessions, password-reset records, login-throttle state, linked GitHub identities, learning sessions, and tutor conversation history. Keep the SQLite source and a separate backup until the migrated database has been verified. Never paste database URLs or credentials into chat or commit them to Git.
+The script preserves user IDs, password hashes, sessions, password-reset records, login-throttle state, linked GitHub identities, learning sessions, tutor conversation history, and tutor usage limits. Keep the SQLite source and a separate backup until the migrated database has been verified. Never paste database URLs or credentials into chat or commit them to Git.
 
 
 ## GitHub account registration and sign-in

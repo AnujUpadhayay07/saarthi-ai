@@ -164,3 +164,39 @@ def test_health_endpoint_checks_database_connectivity(monkeypatch, tmp_path):
         response = client.get("/api/health")
         assert response.status_code == 503
         assert response.json()["detail"] == "Database unavailable."
+
+
+def test_brevo_email_uses_https_api(monkeypatch):
+    import json
+
+    monkeypatch.setenv("BREVO_API_KEY", "test-api-key")
+    monkeypatch.setenv("BREVO_SENDER_EMAIL", "verified@example.com")
+    captured = {}
+
+    class FakeResponse:
+        status = 201
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["method"] = request.method
+        captured["api_key"] = request.get_header("Api-key")
+        captured["timeout"] = timeout
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        return FakeResponse()
+
+    monkeypatch.setattr(main, "urlopen", fake_urlopen)
+    main.send_password_reset_email("student@example.com", "123456")
+
+    assert captured["url"] == "https://api.brevo.com/v3/smtp/email"
+    assert captured["method"] == "POST"
+    assert captured["api_key"] == "test-api-key"
+    assert captured["timeout"] == 15
+    assert captured["payload"]["sender"]["email"] == "verified@example.com"
+    assert captured["payload"]["to"] == [{"email": "student@example.com"}]
+    assert "123456" in captured["payload"]["textContent"]

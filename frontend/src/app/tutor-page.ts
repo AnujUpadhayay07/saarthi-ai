@@ -1,4 +1,4 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { RouterLink, ActivatedRoute } from '@angular/router';
@@ -16,6 +16,7 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   mode?: string;
+  language?: string;
 }
 
 @Component({
@@ -54,6 +55,10 @@ interface ChatMessage {
     .counter{margin-left:auto;color:var(--muted);font-size:10px}
     .send{min-height:38px;padding:0 15px;font-size:11px}
     .send:disabled{opacity:.5;cursor:not-allowed}
+    .voice-btn,.listen-btn{padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-size:10px;font-weight:700;cursor:pointer}
+    .voice-btn.active{border-color:var(--danger);color:var(--danger)}
+    .listen-btn{display:inline-flex;margin-top:9px;color:var(--brand)}
+    .voice-btn:disabled,.listen-btn:disabled{opacity:.45;cursor:not-allowed}
     .below-note{margin:12px 2px;color:var(--muted);font-size:10px}
     @media(max-width:560px){.tutor-wrap{width:calc(100% - 28px);padding-top:25px}.messages{padding:17px 12px;min-height:350px}.message{max-width:96%}.composer-bottom{flex-wrap:wrap}.counter{margin-left:auto}}
   `],
@@ -78,7 +83,7 @@ interface ChatMessage {
           @for (message of messages; track $index) {
             <article class="message" [class.user]="message.role === 'user'">
               <span class="avatar">{{ message.role === 'user' ? 'You' : 'S' }}</span>
-              <div class="bubble">{{ message.content }}@if (message.mode) { <small class="message-meta">{{ message.mode === 'sarvam' ? 'Sarvam AI · 105B' : 'Development preview' }}</small> }</div>
+              <div class="bubble">{{ message.content }}@if (message.mode) { <small class="message-meta">{{ message.mode === 'sarvam' ? 'Sarvam AI · 105B' : 'Development preview' }}</small> }@if (message.role === 'assistant') { <button type="button" class="listen-btn" (click)="speak(message)" [disabled]="speaking"> {{ speaking ? 'Playing audio...' : '▶ Listen' }} </button> }</div>
             </article>
           }
           @if (loading) {
@@ -94,6 +99,7 @@ interface ChatMessage {
             <select id="tutor-language" name="language" [(ngModel)]="language">
               <option>English</option><option>Hindi</option><option>Bengali</option><option>Tamil</option><option>Telugu</option><option>Marathi</option>
             </select>
+            <button type="button" class="voice-btn" [class.active]="recording" (click)="recording ? stopRecording() : startRecording()" [disabled]="transcribing">{{ recording ? 'Stop recording · ' + recordingSeconds + 's' : transcribing ? 'Transcribing...' : '🎙 Ask by voice' }}</button>
             <span class="counter">{{ question.length }}/2000</span>
             <button class="button send" type="submit" [disabled]="loading || question.trim().length < 2">{{ loading ? 'Thinking...' : 'Ask Saarthi &#8594;' }}</button>
           </div>
@@ -103,7 +109,7 @@ interface ChatMessage {
     </section>
   `
 })
-export class TutorPage implements OnInit {
+export class TutorPage implements OnInit, OnDestroy {
   private http = inject(HttpClient);
   private route = inject(ActivatedRoute);
   private readonly token = sessionStorage.getItem('saarthi_access_token') ?? '';
@@ -112,6 +118,16 @@ export class TutorPage implements OnInit {
   language = 'English';
   loading = false;
   error = '';
+  recording = false;
+  transcribing = false;
+  recordingSeconds = 0;
+  speaking = false;
+  private recorder?: MediaRecorder;
+  private recordingStream?: MediaStream;
+  private recordingChunks: BlobPart[] = [];
+  private recordingTimer?: number;
+  private recordingTimeout?: number;
+  private activeAudio?: HTMLAudioElement;
 
   ngOnInit(): void {
     const topic = this.route.snapshot.queryParamMap.get('topic');
@@ -122,7 +138,7 @@ export class TutorPage implements OnInit {
       next: result => {
         this.messages = (result.items ?? []).slice().reverse().flatMap(item => [
           { role: 'user' as const, content: item.question },
-          { role: 'assistant' as const, content: item.answer, mode: item.mode }
+          { role: 'assistant' as const, content: item.answer, mode: item.mode, language: item.language }
         ]);
       },
       error: () => { this.error = 'Your saved conversation could not be loaded. You can still start a new question.'; }
@@ -132,6 +148,7 @@ export class TutorPage implements OnInit {
   send(): void {
     const text = this.question.trim();
     if (text.length < 2 || this.loading) return;
+    const answerLanguage = this.language;
     this.messages = [...this.messages, { role: 'user', content: text }];
     this.question = '';
     this.error = '';
@@ -140,7 +157,7 @@ export class TutorPage implements OnInit {
       message: text, language: this.language
     }, { headers: { Authorization: `Bearer ${this.token}` } }).subscribe({
       next: result => {
-        this.messages = [...this.messages, { role: 'assistant', content: result.answer, mode: result.mode }];
+        this.messages = [...this.messages, { role: 'assistant', content: result.answer, mode: result.mode, language: answerLanguage }];
         this.loading = false;
       },
       error: error => {
@@ -154,5 +171,97 @@ export class TutorPage implements OnInit {
   onEnter(event: Event): void {
     const keyboard = event as KeyboardEvent;
     if (!keyboard.shiftKey) { keyboard.preventDefault(); this.send(); }
+  }
+
+  async startRecording(): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      this.error = 'Voice recording is not supported in this browser.';
+      return;
+    }
+    this.error = '';
+    try {
+      this.recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : 'audio/webm';
+      this.recorder = new MediaRecorder(this.recordingStream, { mimeType });
+      this.recordingChunks = [];
+      this.recorder.ondataavailable = event => {
+        if (event.data.size > 0) this.recordingChunks.push(event.data);
+      };
+      this.recorder.onstop = () => {
+        const blob = new Blob(this.recordingChunks, { type: this.recorder?.mimeType || 'audio/webm' });
+        this.recordingStream?.getTracks().forEach(track => track.stop());
+        this.recordingStream = undefined;
+        if (blob.size) this.transcribe(blob);
+      };
+      this.recorder.start();
+      this.recording = true;
+      this.recordingSeconds = 0;
+      this.recordingTimer = window.setInterval(() => this.recordingSeconds++, 1000);
+      this.recordingTimeout = window.setTimeout(() => this.stopRecording(), 30000);
+    } catch {
+      this.recordingStream?.getTracks().forEach(track => track.stop());
+      this.recordingStream = undefined;
+      this.error = 'Microphone access was blocked. Allow microphone permission and try again.';
+    }
+  }
+
+  stopRecording(): void {
+    if (this.recordingTimer !== undefined) window.clearInterval(this.recordingTimer);
+    if (this.recordingTimeout !== undefined) window.clearTimeout(this.recordingTimeout);
+    this.recordingTimer = undefined;
+    this.recordingTimeout = undefined;
+    if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
+    this.recording = false;
+  }
+
+  private transcribe(blob: Blob): void {
+    this.transcribing = true;
+    this.error = '';
+    this.http.post<{ transcript: string }>(
+      `${API_BASE_URL}/api/tutor/voice/transcribe?language=${encodeURIComponent(this.language)}`,
+      blob,
+      { headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': blob.type || 'audio/webm' } }
+    ).subscribe({
+      next: result => {
+        this.question = result.transcript;
+        this.transcribing = false;
+      },
+      error: error => {
+        this.error = error?.error?.detail || 'Voice transcription failed. Please try again.';
+        this.transcribing = false;
+      }
+    });
+  }
+
+  speak(message: ChatMessage): void {
+    if (this.speaking || message.role !== 'assistant') return;
+    this.error = '';
+    this.http.post<{ audio_base64: string; mime_type: string }>(
+      `${API_BASE_URL}/api/tutor/voice/speak`,
+      { text: message.content.slice(0, 2500), language: message.language || this.language },
+      { headers: { Authorization: `Bearer ${this.token}` } }
+    ).subscribe({
+      next: result => {
+        const audio = new Audio(`data:${result.mime_type};base64,${result.audio_base64}`);
+        this.activeAudio = audio;
+        this.speaking = true;
+        audio.onended = () => { this.speaking = false; this.activeAudio = undefined; };
+        audio.onerror = () => { this.speaking = false; this.activeAudio = undefined; this.error = 'Could not play the generated audio.'; };
+        audio.play().catch(() => {
+          this.speaking = false;
+          this.activeAudio = undefined;
+          this.error = 'Audio playback was blocked by the browser.';
+        });
+      },
+      error: error => { this.error = error?.error?.detail || 'Could not generate a spoken answer.'; }
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.stopRecording();
+    this.activeAudio?.pause();
+    this.activeAudio = undefined;
   }
 }

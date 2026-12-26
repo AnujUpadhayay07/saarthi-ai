@@ -18,7 +18,7 @@ load_dotenv(ROOT / ".env")
 
 TABLES = (
     "users", "sessions", "password_reset_otps", "login_rate_limits",
-    "github_accounts", "learning_sessions", "tutor_history",
+    "github_accounts", "learning_sessions", "tutor_history", "tutor_rate_limits",
 )
 COLUMNS = {
     "users": ("id", "name", "email", "password_hash", "created_at"),
@@ -31,6 +31,7 @@ COLUMNS = {
     "github_accounts": ("user_id", "github_id", "github_login", "avatar_url", "created_at"),
     "learning_sessions": ("id", "user_id", "minutes", "topic", "created_at"),
     "tutor_history": ("id", "user_id", "question", "answer", "language", "mode", "created_at"),
+    "tutor_rate_limits": ("user_id", "requests", "window_started_at"),
 }
 SCHEMA = (
     """
@@ -98,6 +99,13 @@ SCHEMA = (
         language TEXT NOT NULL,
         mode TEXT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tutor_rate_limits (
+        user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        requests INTEGER NOT NULL DEFAULT 0,
+        window_started_at BIGINT NOT NULL
     )
     """,
 )

@@ -369,3 +369,114 @@ def test_mayura_translation_chunks_long_answers_and_uses_mocked_sdk(monkeypatch,
     assert all(call["target_language_code"] == "hi-IN" for call in calls)
     assert all(call["mode"] == "modern-colloquial" for call in calls)
     assert all(call["output_script"] == "fully-native" for call in calls)
+
+
+
+def test_quiz_endpoints_require_authentication():
+    with TestClient(main.app) as client:
+        assert client.post(
+            "/api/quizzes/generate",
+            json={"topic": "Photosynthesis"},
+        ).status_code == 401
+        assert client.post(
+            "/api/quizzes/1/submit",
+            json={"answers": [0, 1, 2, 3, 0]},
+        ).status_code == 401
+        assert client.get("/api/quizzes/recent").status_code == 401
+
+
+def test_mock_quiz_generation_scoring_and_single_submission(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "quizzes.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_QUIZ", "true")
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "quiz.owner@example.com", "Quiz Owner")
+        headers = _auth(token)
+        generated = client.post(
+            "/api/quizzes/generate",
+            headers=headers,
+            json={"topic": "Photosynthesis", "language": "Hindi", "difficulty": "easy"},
+        )
+        assert generated.status_code == 201
+        payload = generated.json()
+        quiz_id = payload["quiz"]["id"]
+        assert len(payload["questions"]) == 5
+        assert all(len(item["options"]) == 4 for item in payload["questions"])
+        assert all("correct_index" not in item for item in payload["questions"])
+        assert payload["mode"] == "mock"
+
+        submitted = client.post(
+            f"/api/quizzes/{quiz_id}/submit",
+            headers=headers,
+            json={"answers": [0, 1, 2, 1, 0]},
+        )
+        assert submitted.status_code == 200
+        result = submitted.json()
+        assert result["attempt"]["score"] == 5
+        assert result["attempt"]["total"] == 5
+        assert len(result["results"]) == 5
+        assert all(item["correct"] for item in result["results"])
+
+        repeated = client.post(
+            f"/api/quizzes/{quiz_id}/submit",
+            headers=headers,
+            json={"answers": [0, 1, 2, 1, 0]},
+        )
+        assert repeated.status_code == 409
+
+        recent = client.get("/api/quizzes/recent", headers=headers)
+        assert recent.status_code == 200
+        assert len(recent.json()["items"]) == 1
+        assert recent.json()["items"][0]["score"] == 5
+
+
+def test_quizzes_are_isolated_between_accounts(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "quiz_isolation.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_QUIZ", "true")
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        owner = _create_account(client, "quiz.owner2@example.com", "Quiz Owner")
+        other = _create_account(client, "quiz.other@example.com", "Quiz Other")
+        generated = client.post(
+            "/api/quizzes/generate",
+            headers=_auth(owner),
+            json={"topic": "Algebra"},
+        )
+        quiz_id = generated.json()["quiz"]["id"]
+
+        forbidden = client.post(
+            f"/api/quizzes/{quiz_id}/submit",
+            headers=_auth(other),
+            json={"answers": [0, 1, 2, 1, 0]},
+        )
+        assert forbidden.status_code == 404
+        assert client.get("/api/quizzes/recent", headers=_auth(other)).json()["items"] == []
+
+
+def test_quiz_generation_requires_explicit_opt_in_and_valid_difficulty(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "quiz_opt_in.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_QUIZ", "false")
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    main.initialize_database()
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "quiz.optin@example.com", "Quiz Optin")
+        headers = _auth(token)
+        invalid = client.post(
+            "/api/quizzes/generate",
+            headers=headers,
+            json={"topic": "Algebra", "difficulty": "impossible"},
+        )
+        assert invalid.status_code == 422
+
+        unconfigured = client.post(
+            "/api/quizzes/generate",
+            headers=headers,
+            json={"topic": "Algebra"},
+        )
+        assert unconfigured.status_code == 503

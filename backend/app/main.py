@@ -169,6 +169,27 @@ def initialize_database():
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS quizzes (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                topic TEXT NOT NULL,
+                language TEXT NOT NULL,
+                questions_json TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS quiz_attempts (
+                id BIGSERIAL PRIMARY KEY,
+                quiz_id BIGINT NOT NULL UNIQUE REFERENCES quizzes(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                answers_json TEXT NOT NULL,
+                score INTEGER NOT NULL,
+                total INTEGER NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS oauth_states (
                 state_hash TEXT PRIMARY KEY,
                 code_verifier TEXT NOT NULL,
@@ -259,6 +280,27 @@ def initialize_database():
                 user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                 requests INTEGER NOT NULL DEFAULT 0,
                 window_started_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS quizzes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                topic TEXT NOT NULL,
+                language TEXT NOT NULL,
+                questions_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS quiz_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                quiz_id INTEGER NOT NULL UNIQUE REFERENCES quizzes(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                answers_json TEXT NOT NULL,
+                score INTEGER NOT NULL,
+                total INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
             """,
             """
@@ -405,6 +447,45 @@ class TutorRequest(BaseModel):
 class LearningSessionRequest(BaseModel):
     minutes: int = Field(ge=1, le=180)
     topic: str = Field(default="General learning", min_length=1, max_length=80)
+
+
+class QuizGenerateRequest(BaseModel):
+    topic: str = Field(min_length=2, max_length=100)
+    language: str = "English"
+    difficulty: str = "medium"
+
+    @field_validator("topic")
+    @classmethod
+    def clean_topic(cls, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Enter a topic with at least two characters.")
+        return value
+
+    @field_validator("language")
+    @classmethod
+    def valid_language(cls, value):
+        if value not in {"English", "Hindi", "Bengali", "Tamil", "Telugu", "Marathi"}:
+            raise ValueError("Unsupported quiz language.")
+        return value
+
+    @field_validator("difficulty")
+    @classmethod
+    def valid_difficulty(cls, value):
+        if value not in {"easy", "medium", "hard"}:
+            raise ValueError("Choose easy, medium or hard difficulty.")
+        return value
+
+
+class QuizSubmitRequest(BaseModel):
+    answers: list[int] = Field(min_length=5, max_length=5)
+
+    @field_validator("answers")
+    @classmethod
+    def valid_answers(cls, value):
+        if any(answer not in range(4) for answer in value):
+            raise ValueError("Each answer must be an option from 0 to 3.")
+        return value
 
 
 class TutorVoiceRequest(BaseModel):
@@ -1219,6 +1300,236 @@ def log_learning_session(
         )
         session = cursor.fetchone()
     return {"session": dict(session)}
+
+
+def _validate_quiz_questions(questions):
+    if not isinstance(questions, list) or len(questions) != 5:
+        raise ValueError("A quiz must contain exactly five questions.")
+    cleaned = []
+    for item in questions:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid quiz question.")
+        question = str(item.get("question", "")).strip()
+        options = item.get("options")
+        correct = item.get("correct_index")
+        explanation = str(item.get("explanation", "")).strip()
+        if (
+            not question or len(question) > 500
+            or not isinstance(options, list) or len(options) != 4
+            or any(not isinstance(option, str) or not option.strip() or len(option) > 200 for option in options)
+            or not isinstance(correct, int) or isinstance(correct, bool) or correct not in range(4)
+            or not explanation or len(explanation) > 700
+        ):
+            raise ValueError("The generated quiz did not match the required format.")
+        cleaned.append({
+            "question": question,
+            "options": [option.strip() for option in options],
+            "correct_index": correct,
+            "explanation": explanation,
+        })
+    return cleaned
+
+
+@app.post("/api/quizzes/generate", status_code=201)
+def generate_quiz(
+    request: QuizGenerateRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = _authenticated_user(authorization)
+    _consume_ai_request(user["id"])
+    if os.getenv("MOCK_QUIZ", "true").lower() == "true":
+        questions = [
+            {
+                "question": f"Which statement best describes {request.topic}?",
+                "options": [
+                    f"A core idea related to {request.topic}",
+                    "An unrelated concept",
+                    "A random historical event",
+                    "None of these concepts",
+                ],
+                "correct_index": 0,
+                "explanation": f"The first option is the best general description of {request.topic}. This is a development preview, not a live AI-generated question.",
+            },
+            {
+                "question": f"Why is it useful to study {request.topic}?",
+                "options": [
+                    "Only to memorise words",
+                    "To understand its ideas and practical applications",
+                    "To avoid asking questions",
+                    "It has no applications",
+                ],
+                "correct_index": 1,
+                "explanation": f"Understanding concepts and applications makes learning {request.topic} more useful.",
+            },
+            {
+                "question": f"What is a good way to learn {request.topic}?",
+                "options": [
+                    "Skip the fundamentals",
+                    "Memorise without context",
+                    "Build concepts step by step and practise",
+                    "Avoid examples",
+                ],
+                "correct_index": 2,
+                "explanation": "Progressive learning and practice help build durable understanding.",
+            },
+            {
+                "question": f"When checking your understanding of {request.topic}, what should you do?",
+                "options": [
+                    "Ignore mistakes",
+                    "Review explanations and correct misconceptions",
+                    "Guess every answer",
+                    "Stop practising",
+                ],
+                "correct_index": 1,
+                "explanation": "Reviewing mistakes and explanations helps identify knowledge gaps.",
+            },
+            {
+                "question": f"What should you do after completing a {request.topic} quiz?",
+                "options": [
+                    "Review each answer and revisit weak areas",
+                    "Delete all notes",
+                    "Never practise again",
+                    "Only look at the score",
+                ],
+                "correct_index": 0,
+                "explanation": "A quiz is most useful when you review the reasoning and practise weak areas.",
+            },
+        ]
+    else:
+        api_key = os.getenv("SARVAM_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(status_code=503, detail="AI quiz generation is not configured.")
+        try:
+            client = SarvamAI(api_subscription_key=api_key)
+            response = client.chat.completions_v2(
+                model=os.getenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations"),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Create exactly five educational multiple-choice questions. "
+                            "Return only valid JSON, no markdown, with this exact shape: "
+                            '{"questions":[{"question":"...","options":["A","B","C","D"],'
+                            '"correct_index":0,"explanation":"..."}]}. '
+                            "Each question must have four distinct options, exactly one correct answer, "
+                            "a correct_index from 0 to 3, and a concise factual explanation. "
+                            "Avoid ambiguous questions and unsupported facts."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Topic: {request.topic}. Difficulty: {request.difficulty}. "
+                            f"Language: {request.language}. Create age-neutral educational questions."
+                        ),
+                    },
+                ],
+                max_tokens=1800,
+            )
+            raw = response.choices[0].message.content.strip()
+            if raw.startswith("```"):
+                raw = raw.split("```", 1)[1]
+                if raw.lstrip().startswith("json"):
+                    raw = raw.lstrip()[4:]
+                raw = raw.rsplit("```", 1)[0].strip()
+            payload = json.loads(raw)
+            questions = _validate_quiz_questions(payload.get("questions"))
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=502, detail="Could not create a valid quiz. Please try again.")
+
+    try:
+        questions = _validate_quiz_questions(questions)
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Quiz generation returned an invalid question set.")
+
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO quizzes (user_id, topic, language, questions_json)
+            VALUES (?, ?, ?, ?) RETURNING id, topic, language, created_at
+            """,
+            (user["id"], request.topic.strip(), request.language, json.dumps(questions, ensure_ascii=False)),
+        )
+        quiz = dict(cursor.fetchone())
+
+    return {
+        "quiz": quiz,
+        "questions": [
+            {"question": item["question"], "options": item["options"]}
+            for item in questions
+        ],
+        "mode": "mock" if os.getenv("MOCK_QUIZ", "true").lower() == "true" else "sarvam",
+    }
+
+
+@app.post("/api/quizzes/{quiz_id}/submit")
+def submit_quiz(
+    quiz_id: int,
+    request: QuizSubmitRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = _authenticated_user(authorization)
+    with get_connection() as connection:
+        quiz = connection.execute(
+            "SELECT id, questions_json FROM quizzes WHERE id = ? AND user_id = ?",
+            (quiz_id, user["id"]),
+        ).fetchone()
+        if not quiz:
+            raise HTTPException(status_code=404, detail="Quiz not found.")
+        previous = connection.execute(
+            "SELECT id FROM quiz_attempts WHERE quiz_id = ? AND user_id = ?",
+            (quiz_id, user["id"]),
+        ).fetchone()
+        if previous:
+            raise HTTPException(status_code=409, detail="This quiz has already been submitted.")
+        questions = json.loads(quiz["questions_json"])
+        score = sum(
+            1 for index, answer in enumerate(request.answers)
+            if answer == questions[index]["correct_index"]
+        )
+        cursor = connection.execute(
+            """
+            INSERT INTO quiz_attempts (quiz_id, user_id, answers_json, score, total)
+            VALUES (?, ?, ?, ?, ?) RETURNING id, score, total, created_at
+            """,
+            (quiz_id, user["id"], json.dumps(request.answers), score, len(questions)),
+        )
+        attempt = dict(cursor.fetchone())
+
+    return {
+        "attempt": attempt,
+        "results": [
+            {
+                "question": item["question"],
+                "options": item["options"],
+                "selected_index": request.answers[index],
+                "correct_index": item["correct_index"],
+                "correct": request.answers[index] == item["correct_index"],
+                "explanation": item["explanation"],
+            }
+            for index, item in enumerate(questions)
+        ],
+    }
+
+
+@app.get("/api/quizzes/recent")
+def recent_quizzes(authorization: str | None = Header(default=None)):
+    user = _authenticated_user(authorization)
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT q.id, q.topic, q.language, q.created_at,
+                   a.score, a.total, a.created_at AS attempted_at
+            FROM quizzes q
+            LEFT JOIN quiz_attempts a ON a.quiz_id = q.id AND a.user_id = q.user_id
+            WHERE q.user_id = ?
+            ORDER BY q.id DESC LIMIT 10
+            """,
+            (user["id"],),
+        ).fetchall()
+    return {"items": [dict(item) for item in rows]}
 
 
 LANGUAGE_CODES = {

@@ -19,6 +19,7 @@ load_dotenv(ROOT / ".env")
 TABLES = (
     "users", "sessions", "password_reset_otps", "login_rate_limits",
     "github_accounts", "learning_sessions", "tutor_history", "tutor_rate_limits",
+    "quizzes", "quiz_attempts",
 )
 COLUMNS = {
     "users": ("id", "name", "email", "password_hash", "created_at"),
@@ -32,6 +33,8 @@ COLUMNS = {
     "learning_sessions": ("id", "user_id", "minutes", "topic", "created_at"),
     "tutor_history": ("id", "user_id", "question", "answer", "language", "mode", "created_at"),
     "tutor_rate_limits": ("user_id", "requests", "window_started_at"),
+    "quizzes": ("id", "user_id", "topic", "language", "questions_json", "created_at"),
+    "quiz_attempts": ("id", "quiz_id", "user_id", "answers_json", "score", "total", "created_at"),
 }
 SCHEMA = (
     """
@@ -106,6 +109,27 @@ SCHEMA = (
         user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         requests INTEGER NOT NULL DEFAULT 0,
         window_started_at BIGINT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS quizzes (
+        id BIGSERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        topic TEXT NOT NULL,
+        language TEXT NOT NULL,
+        questions_json TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS quiz_attempts (
+        id BIGSERIAL PRIMARY KEY,
+        quiz_id BIGINT NOT NULL UNIQUE REFERENCES quizzes(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        answers_json TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        total INTEGER NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
     """,
 )

@@ -64,7 +64,7 @@ def read_sqlite_snapshot(source: Path) -> dict[str, list[tuple]]:
         raise FileNotFoundError(f"SQLite database not found: {source}")
 
     snapshot: dict[str, list[tuple]] = {}
-    with sqlite3.connect(f"file:{source.resolve().as_posix()}?mode=ro", uri=True) as db:
+    with sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True) as db:
         db.row_factory = sqlite3.Row
         existing = {
             row["name"]

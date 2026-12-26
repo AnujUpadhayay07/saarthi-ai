@@ -480,3 +480,86 @@ def test_quiz_generation_requires_explicit_opt_in_and_valid_difficulty(monkeypat
             json={"topic": "Algebra"},
         )
         assert unconfigured.status_code == 503
+
+
+
+def test_sarvam_quiz_generation_validates_and_hides_answer_key(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "quiz_sarvam.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_QUIZ", "false")
+    monkeypatch.setenv("SARVAM_API_KEY", "quiz-test-key")
+    main.initialize_database()
+    generated_questions = [
+        {
+            "question": f"Question {index} about Java?",
+            "options": ["Option A", "Option B", "Option C", "Option D"],
+            "correct_index": index % 4,
+            "explanation": f"Explanation for question {index}.",
+        }
+        for index in range(5)
+    ]
+    captured = {}
+
+    class FakeSarvam:
+        def __init__(self, api_subscription_key):
+            assert api_subscription_key == "quiz-test-key"
+            self.chat = SimpleNamespace(completions_v2=self.complete)
+
+        def complete(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(
+                    content=json.dumps({"questions": generated_questions})
+                ))]
+            )
+
+    monkeypatch.setattr(main, "SarvamAI", FakeSarvam)
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "quiz.sarvam@example.com", "Quiz Sarvam")
+        response = client.post(
+            "/api/quizzes/generate",
+            headers=_auth(token),
+            json={"topic": "Java collections", "language": "English", "difficulty": "hard"},
+        )
+
+    assert response.status_code == 201
+    assert response.json()["mode"] == "sarvam"
+    assert len(response.json()["questions"]) == 5
+    assert all("correct_index" not in item for item in response.json()["questions"])
+    assert captured["model"] == "sarvam-105b-conversations"
+    assert captured["max_tokens"] == 1800
+
+
+def test_sarvam_quiz_rejects_invalid_model_output(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "quiz_invalid.db")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MOCK_QUIZ", "false")
+    monkeypatch.setenv("SARVAM_API_KEY", "quiz-test-key")
+    main.initialize_database()
+
+    class FakeSarvam:
+        def __init__(self, api_subscription_key):
+            self.chat = SimpleNamespace(completions_v2=self.complete)
+
+        def complete(self, **kwargs):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content='{"questions":[{"question":"Bad","options":["A"],"correct_index":9,"explanation":"No"}]}'
+            ))])
+
+    monkeypatch.setattr(main, "SarvamAI", FakeSarvam)
+
+    with TestClient(main.app) as client:
+        token = _create_account(client, "quiz.invalid@example.com", "Quiz Invalid")
+        response = client.post(
+            "/api/quizzes/generate",
+            headers=_auth(token),
+            json={"topic": "Algebra"},
+        )
+
+    assert response.status_code == 502

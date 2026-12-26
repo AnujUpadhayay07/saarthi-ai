@@ -1,4 +1,4 @@
-﻿# Saarthi AI
+﻿# Seekho AI
 
 Seekho AI is a multilingual AI learning assistant built for the Sarvam AI Year End Hackathon.
 

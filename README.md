@@ -41,7 +41,7 @@ After checking the source path and target counts, run the actual copy explicitly
 python backend/scripts/migrate_sqlite_to_postgres.py --apply
 ```
 
-The script preserves user IDs, password hashes, sessions, and password-reset records. Keep the SQLite source and a separate backup until the migrated database has been verified. Never paste database URLs or credentials into chat or commit them to Git.
+The script preserves user IDs, password hashes, sessions, password-reset records, login-throttle state, and linked GitHub identities. Keep the SQLite source and a separate backup until the migrated database has been verified. Never paste database URLs or credentials into chat or commit them to Git.
 
 
 ## GitHub account registration and sign-in

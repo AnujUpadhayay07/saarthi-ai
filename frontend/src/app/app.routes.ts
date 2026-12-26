@@ -27,6 +27,7 @@ import {
 } from './pages';
 import { DashboardPage } from './dashboard-page';
 import { TutorPage } from './tutor-page';
+import { QuizPage } from './quiz-page';
 
 export const routes: Routes = [
   { path: '', component: LandingPage, title: 'Saarthi AI — Learn at your pace' },
@@ -36,6 +37,7 @@ export const routes: Routes = [
   { path: 'forgot-password', component: ForgotPasswordPage, title: 'Reset password — Saarthi AI' },
   { path: 'learn', component: DashboardPage, canActivate: [requireAuth], title: 'Your learning space — Saarthi AI' },
   { path: 'tutor', component: TutorPage, canActivate: [requireAuth], title: 'AI Tutor — Saarthi AI' },
+  { path: 'quiz', component: QuizPage, canActivate: [requireAuth], title: 'Knowledge check — Saarthi AI' },
   { path: 'privacy-policy', component: PrivacyPage, title: 'Privacy Policy — Saarthi AI' },
   { path: 'terms', component: TermsPage, title: 'Terms & Legal — Saarthi AI' },
   { path: '**', component: NotFoundPage, title: 'Page not found — Saarthi AI' }

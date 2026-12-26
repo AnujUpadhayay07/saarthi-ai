@@ -104,3 +104,45 @@ def test_password_reset_revokes_sessions_and_closes_database(monkeypatch):
     database_path.replace(renamed_path)
     renamed_path.unlink()
     shutil.rmtree(_TEST_DIR, ignore_errors=True)
+
+
+def test_password_reset_state_is_saved_before_email_delivery(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "email_failure.db")
+    main.initialize_database()
+
+    def fail_to_send_email(recipient, otp):
+        raise TimeoutError("Provider response timed out")
+
+    monkeypatch.setattr(main, "send_password_reset_email", fail_to_send_email)
+
+    email = "delivery.audit@example.com"
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/auth/register",
+            json={"name": "Delivery Audit", "email": email, "password": "AuditPass@123"},
+        )
+        assert response.status_code == 201
+
+        response = client.post(
+            "/api/auth/password-reset/request", json={"email": email}
+        )
+        assert response.status_code == 503
+
+        with main.get_connection() as connection:
+            record = connection.execute(
+                "SELECT otp_salt, otp_hash, expires_at, attempts, last_sent_at "
+                "FROM password_reset_otps WHERE email = ?",
+                (email,),
+            ).fetchone()
+
+        assert record is not None
+        assert len(record["otp_salt"]) == 32
+        assert len(record["otp_hash"]) == 64
+        assert record["expires_at"] > record["last_sent_at"]
+        assert record["attempts"] == 0
+
+        # A retry is throttled because the provider may have accepted the first email.
+        response = client.post(
+            "/api/auth/password-reset/request", json={"email": email}
+        )
+        assert response.status_code == 429

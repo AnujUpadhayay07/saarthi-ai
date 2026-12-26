@@ -20,6 +20,13 @@ interface QuizHistoryItem {
   score: number | null;
   total: number | null;
   attempted_at: string | null;
+  max_score?: number | null;
+  elapsed_seconds?: number | null;
+  correct_count?: number | null;
+  wrong_count?: number | null;
+  unanswered_count?: number | null;
+  exam?: string;
+  subject?: string;
 }
 
 @Component({
@@ -95,7 +102,7 @@ interface QuizHistoryItem {
       <div class="section-title"><div><span class="eyebrow">QUIZ HISTORY</span><h2>Recent practice</h2></div><a routerLink="/quiz" class="continue-link">Open quizzes →</a></div>
       <section class="recent">
         @for (item of quizHistory; track item.id) {
-          <div class="recent-row"><div><strong>{{ item.topic }}</strong><small>{{ item.score === null ? 'Not submitted yet' : 'Completed · ' + formatDate(item.attempted_at || item.created_at) }}</small></div><span class="minutes">{{ item.score === null ? 'Pending' : item.score + ' / ' + item.total }}</span></div>
+          <div class="recent-row"><div><strong>{{ item.exam || item.subject || item.topic }} · {{ item.topic }}</strong><small>{{ item.score === null ? 'Not submitted yet' : 'Completed · ' + formatDate(item.attempted_at || item.created_at) }} · {{ item.elapsed_seconds == null ? 'Time not recorded' : formatDuration(item.elapsed_seconds) }}{{ item.correct_count == null ? '' : ' · ' + item.correct_count + ' correct, ' + item.wrong_count + ' wrong, ' + item.unanswered_count + ' unanswered' }}</small></div><span class="minutes">{{ item.score === null ? 'Pending' : item.score + ' / ' + (item.max_score ?? item.total) + ' marks' }}</span></div>
         } @empty {
           <p class="empty">Your quiz attempts will appear here after you complete your first practice.</p>
         }
@@ -134,7 +141,7 @@ export class DashboardPage implements OnInit {
 
   get greeting(): string {
     const hour = new Date().getHours();
-    return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : hour < 21 ? 'Good evening' : 'Good night';
   }
 
   get todayMinutes(): number { return this.summary?.today_minutes ?? 0; }
@@ -142,11 +149,11 @@ export class DashboardPage implements OnInit {
   get averageQuizScore(): number {
     const completed = this.quizHistory.filter(item => item.score !== null && item.total);
     if (!completed.length) return 0;
-    return Math.round(completed.reduce((sum, item) => sum + (item.score! / item.total!) * 100, 0) / completed.length);
+    return Math.round(completed.reduce((sum, item) => sum + (item.score! / (item.max_score || item.total!)) * 100, 0) / completed.length);
   }
   get latestQuizScore(): string {
     const latest = this.quizHistory.find(item => item.score !== null);
-    return latest ? `${latest.score}/${latest.total}` : '—';
+    return latest ? `${latest.score}/${latest.max_score || latest.total}` : '—';
   }
   get latestQuizLabel(): string {
     const latest = this.quizHistory.find(item => item.score !== null);
@@ -178,6 +185,11 @@ export class DashboardPage implements OnInit {
         this.error = error?.error?.detail || 'Could not save this session. Please try again.';
       }
     });
+  }
+
+  formatDuration(seconds: number): string {
+    const safe = Math.max(0, seconds);
+    return `${Math.floor(safe / 60)}m ${safe % 60}s`;
   }
 
   formatDate(value: string): string {

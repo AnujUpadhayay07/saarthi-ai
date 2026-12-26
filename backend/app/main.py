@@ -139,6 +139,26 @@ def initialize_database():
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS learning_sessions (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                minutes INTEGER NOT NULL CHECK (minutes BETWEEN 1 AND 180),
+                topic TEXT NOT NULL DEFAULT 'General learning',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS tutor_history (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                question TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                language TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS oauth_states (
                 state_hash TEXT PRIMARY KEY,
                 code_verifier TEXT NOT NULL,
@@ -201,6 +221,26 @@ def initialize_database():
                 github_id INTEGER NOT NULL UNIQUE,
                 github_login TEXT NOT NULL,
                 avatar_url TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS learning_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                minutes INTEGER NOT NULL CHECK (minutes BETWEEN 1 AND 180),
+                topic TEXT NOT NULL DEFAULT 'General learning',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS tutor_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                question TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                language TEXT NOT NULL,
+                mode TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
             """,
@@ -343,6 +383,11 @@ class CompletePasswordResetRequest(PasswordResetRequest):
 class TutorRequest(BaseModel):
     message: str = Field(min_length=2, max_length=2000)
     language: str = "English"
+
+
+class LearningSessionRequest(BaseModel):
+    minutes: int = Field(ge=1, le=180)
+    topic: str = Field(default="General learning", min_length=1, max_length=80)
 
 
 class TutorResponse(BaseModel):
@@ -793,14 +838,15 @@ def github_oauth_exchange(request: GithubCodeExchangeRequest):
     }
 
 
-@app.get("/api/auth/me")
-def current_user(authorization: str | None = Header(default=None)):
+def _authenticated_user(authorization: str | None):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required.")
 
     token = authorization[7:].strip()
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    if not token or len(token) > 512:
+        raise HTTPException(status_code=401, detail="Invalid session.")
 
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     with get_connection() as connection:
         user = connection.execute(
             """
@@ -814,8 +860,12 @@ def current_user(authorization: str | None = Header(default=None)):
 
     if not user:
         raise HTTPException(status_code=401, detail="Session expired. Please log in again.")
+    return dict(user)
 
-    return {"user": dict(user)}
+
+@app.get("/api/auth/me")
+def current_user(authorization: str | None = Header(default=None)):
+    return {"user": _authenticated_user(authorization)}
 
 
 @app.post("/api/auth/logout")
@@ -1049,51 +1099,139 @@ def complete_password_reset(request: CompletePasswordResetRequest):
     return {"message": "Password reset successfully. Please log in with your new password."}
 
 
+@app.get("/api/learning/summary")
+def learning_summary(authorization: str | None = Header(default=None)):
+    user = _authenticated_user(authorization)
+    today = time.strftime("%Y-%m-%d", time.localtime())
+    with get_connection() as connection:
+        totals = connection.execute(
+            """
+            SELECT COALESCE(SUM(minutes), 0) AS total_minutes,
+                   COUNT(*) AS sessions_count
+            FROM learning_sessions WHERE user_id = ?
+            """,
+            (user["id"],),
+        ).fetchone()
+        daily = connection.execute(
+            """
+            SELECT COALESCE(SUM(minutes), 0) AS today_minutes
+            FROM learning_sessions
+            WHERE user_id = ? AND DATE(created_at) = ?
+            """,
+            (user["id"], today),
+        ).fetchone()
+        recent = connection.execute(
+            """
+            SELECT id, minutes, topic, created_at
+            FROM learning_sessions WHERE user_id = ?
+            ORDER BY id DESC LIMIT 5
+            """,
+            (user["id"],),
+        ).fetchall()
+
+    return {
+        "user": user,
+        "total_minutes": int(totals["total_minutes"] or 0),
+        "sessions_count": int(totals["sessions_count"] or 0),
+        "today_minutes": int(daily["today_minutes"] or 0),
+        "recent_sessions": [dict(item) for item in recent],
+    }
+
+
+@app.post("/api/learning/sessions", status_code=201)
+def log_learning_session(
+    request: LearningSessionRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = _authenticated_user(authorization)
+    topic = request.topic.strip()[:80] or "General learning"
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO learning_sessions (user_id, minutes, topic)
+            VALUES (?, ?, ?) RETURNING id, minutes, topic, created_at
+            """,
+            (user["id"], request.minutes, topic),
+        )
+        session = cursor.fetchone()
+    return {"session": dict(session)}
+
+
+@app.get("/api/tutor/history")
+def tutor_history(authorization: str | None = Header(default=None)):
+    user = _authenticated_user(authorization)
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, question, answer, language, mode, created_at
+            FROM tutor_history WHERE user_id = ?
+            ORDER BY id DESC LIMIT 20
+            """,
+            (user["id"],),
+        ).fetchall()
+    return {"items": [dict(item) for item in rows]}
+
+
 @app.post("/api/tutor/chat", response_model=TutorResponse)
-def tutor_chat(request: TutorRequest):
+def tutor_chat(
+    request: TutorRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = _authenticated_user(authorization)
     if os.getenv("MOCK_AI", "true").lower() == "true":
-        return TutorResponse(
-            answer=(
-                f"This is a development response for: {request.message}. "
-                "The live Sarvam AI tutor will explain this topic here."
-            ),
-            mode="mock",
+        answer = (
+            f"This is a development response for: {request.message}. "
+            "The live Sarvam AI tutor will explain this topic here."
         )
+        mode = "mock"
+    else:
+        api_key = os.getenv("SARVAM_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(
+                status_code=503,
+                detail="The AI tutor is not configured yet. Please try again later.",
+            )
 
-    api_key = os.getenv("SARVAM_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(
-            status_code=503,
-            detail="The AI tutor is not configured yet. Please try again later.",
-        )
+        try:
+            client = SarvamAI(api_subscription_key=api_key)
+            response = client.chat.completions_v2(
+                model=os.getenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations"),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are Saarthi AI, a friendly multilingual learning tutor. "
+                            f"Explain concepts clearly in {request.language}. "
+                            "Use simple language, accurate explanations and examples. "
+                            "Break complex ideas into small steps. "
+                            "If useful, include one short example and a quick recap. "
+                            "If a question is ambiguous, ask one short clarifying question."
+                        ),
+                    },
+                    {"role": "user", "content": request.message},
+                ],
+                max_tokens=500,
+            )
+            answer = response.choices[0].message.content
+            if not answer or not answer.strip():
+                raise RuntimeError("Sarvam returned an empty response.")
+            answer = answer.strip()
+            mode = "sarvam"
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=502,
+                detail="The AI tutor could not generate a response. Please try again.",
+            )
 
-    try:
-        client = SarvamAI(api_subscription_key=api_key)
-        response = client.chat.completions_v2(
-            model=os.getenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations"),
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are Saarthi AI, a friendly multilingual learning tutor. "
-                        f"Explain concepts clearly in {request.language}. "
-                        "Use simple language, accurate explanations and examples. "
-                        "If a question is ambiguous, ask one short clarifying question."
-                    ),
-                },
-                {"role": "user", "content": request.message},
-            ],
-            max_tokens=500,
+    with get_connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO tutor_history (user_id, question, answer, language, mode)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user["id"], request.message.strip(), answer, request.language, mode),
         )
-        answer = response.choices[0].message.content
-        if not answer or not answer.strip():
-            raise RuntimeError("Sarvam returned an empty response.")
-        return TutorResponse(answer=answer.strip(), mode="sarvam")
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(
-            status_code=502,
-            detail="The AI tutor could not generate a response. Please try again.",
-        )
+    return TutorResponse(answer=answer, mode=mode)
 

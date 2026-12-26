@@ -411,6 +411,11 @@ class TutorVoiceRequest(BaseModel):
     language: str = "English"
 
 
+class TutorTranslationRequest(BaseModel):
+    text: str = Field(min_length=2, max_length=2500)
+    target_language: str = "Hindi"
+
+
 class TutorResponse(BaseModel):
     answer: str
     mode: str
@@ -1289,6 +1294,73 @@ async def transcribe_tutor_voice(
         raise
     except Exception:
         raise HTTPException(status_code=502, detail="Voice transcription failed. Please try again.")
+
+
+@app.post("/api/tutor/translate")
+def translate_tutor_answer(
+    request: TutorTranslationRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = _authenticated_user(authorization)
+    if os.getenv("MOCK_TRANSLATION", "true").lower() == "true":
+        raise HTTPException(
+            status_code=503,
+            detail="Translation is disabled in safe development mode. Set MOCK_TRANSLATION=false to enable Mayura API calls.",
+        )
+
+    api_key = os.getenv("SARVAM_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Sarvam translation is not configured.")
+
+    target_language_code = LANGUAGE_CODES.get(request.target_language.strip())
+    if not target_language_code:
+        raise HTTPException(status_code=422, detail="Unsupported translation language.")
+
+    words = request.text.strip().split()
+    chunks = []
+    current = ""
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if len(candidate) > 1000 and current:
+            chunks.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+
+    translated_chunks = []
+    detected_source = None
+    try:
+        client = SarvamAI(api_subscription_key=api_key)
+        for chunk in chunks:
+            _consume_ai_request(user["id"])
+            options = {
+                "input": chunk,
+                "source_language_code": "auto",
+                "target_language_code": target_language_code,
+                "model": "mayura:v1",
+                "mode": "modern-colloquial",
+            }
+            if target_language_code != "en-IN":
+                options["output_script"] = "fully-native"
+            response = client.text.translate(**options)
+            translated = getattr(response, "translated_text", "") or ""
+            if not translated.strip():
+                raise RuntimeError("Mayura returned an empty translation.")
+            translated_chunks.append(translated.strip())
+            detected_source = getattr(response, "source_language_code", detected_source)
+
+        return {
+            "translated_text": " ".join(translated_chunks),
+            "source_language_code": detected_source,
+            "target_language_code": target_language_code,
+            "model": "mayura:v1",
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Translation failed. Please try again.")
 
 
 @app.post("/api/tutor/voice/speak")

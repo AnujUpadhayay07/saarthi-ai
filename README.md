@@ -37,7 +37,7 @@ Do not mark a product as used in the hackathon submission until its correspondin
 2. Create a Python virtual environment.
 3. Install dependencies.
 4. Copy `.env.example` to `.env` and add your configuration.
-5. Keep `MOCK_AI=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B.
+5. Keep `MOCK_AI=true` and `MOCK_VOICE=true` while developing without using API credits. Set `MOCK_AI=false` only when you intentionally want to call Sarvam 105B; set `MOCK_VOICE=false` separately to enable Saaras and Bulbul.
 
 Never commit API keys or `.env` files.
 
@@ -103,5 +103,7 @@ All learning and tutor endpoints require the Saarthi session token in the `Autho
 - `POST /api/learning/sessions` — save a completed learning session (1–180 minutes, optional topic).
 - `GET /api/tutor/history` — retrieve the latest 20 conversation turns for the signed-in account.
 - `POST /api/tutor/chat` — generate a tutor answer and save it to that account's private history.
+- `POST /api/tutor/voice/transcribe` — transcribe a short raw audio upload with Saaras v4 (authenticated; WebM/WAV/MP3 and other supported formats; 10 MB upload cap).
+- `POST /api/tutor/voice/speak` — generate MP3 speech from tutor text with Bulbul (authenticated; maximum 2,500 characters).
 
 The tutor uses up to the previous eight conversation turns as context. User histories are isolated by account. The tutor API rejects unauthenticated requests and enforces a per-account limit of 20 requests per hour to protect API credits.

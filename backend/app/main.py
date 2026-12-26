@@ -105,6 +105,13 @@ def hash_password(password: str) -> str:
     return f"pbkdf2_sha256${iterations}${salt.hex()}${digest.hex()}"
 
 
+def hash_otp(otp: str, salt: bytes) -> str:
+    """Slow down offline guessing of the six-digit reset code."""
+    return hashlib.pbkdf2_hmac(
+        "sha256", otp.encode("ascii"), salt, 300000
+    ).hex()
+
+
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
         scheme, iterations, salt_hex, digest_hex = stored_hash.split("$")
@@ -441,7 +448,7 @@ def request_password_reset(request: PasswordResetRequest):
 
     otp = f"{secrets.randbelow(1000000):06d}"
     salt = secrets.token_bytes(16)
-    otp_hash = hashlib.sha256(salt + otp.encode("ascii")).hexdigest()
+    otp_hash = hash_otp(otp, salt)
 
     # Persist the OTP before attempting delivery. If the provider accepts the
     # email but the request times out, the delivered code must still be valid.
@@ -494,7 +501,7 @@ def verify_password_reset_otp(request: VerifyOtpRequest):
             raise HTTPException(status_code=429, detail="Too many incorrect attempts. Request a new code.")
 
         salt = bytes.fromhex(record["otp_salt"])
-        supplied_hash = hashlib.sha256(salt + request.otp.encode("ascii")).hexdigest()
+        supplied_hash = hash_otp(request.otp, salt)
 
         if not hmac.compare_digest(supplied_hash, record["otp_hash"]):
             connection.execute(

@@ -107,10 +107,11 @@ def insert_snapshot(connection, snapshot: dict[str, list[tuple]]) -> None:
         placeholders = ", ".join(["%s"] * len(columns))
         rows = snapshot[table]
         if rows:
-            connection.executemany(
-                f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})",
-                rows,
-            )
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})",
+                    rows,
+                )
 
     for table in ("users", "sessions"):
         connection.execute(

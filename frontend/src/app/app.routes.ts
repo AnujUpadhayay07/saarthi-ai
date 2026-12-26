@@ -23,8 +23,10 @@ const requireAuth: CanActivateFn = () => {
 };
 import {
   LandingPage, LoginPage, SignupPage, ForgotPasswordPage, GithubCallbackPage,
-  DashboardPage, TutorPage, PrivacyPage, TermsPage, NotFoundPage
+  PrivacyPage, TermsPage, NotFoundPage
 } from './pages';
+import { DashboardPage } from './dashboard-page';
+import { TutorPage } from './tutor-page';
 
 export const routes: Routes = [
   { path: '', component: LandingPage, title: 'Saarthi AI — Learn at your pace' },
